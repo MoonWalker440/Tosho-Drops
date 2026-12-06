@@ -17,41 +17,38 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Unpack ZIP if uploaded unextracted
+      - name: Unpack ZIP if present
         run: |
           for z in *.zip; do
             if [ -f "$z" ]; then
-              echo "Extracting $z..."
               unzip -o "$z"
             fi
           done
-          ls -la
 
       - name: Accept Android SDK Licenses
-        run: yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses || true
 
-      - name: Install Gradle 8.7 & Build APK
+      - name: Build Debug APK
         run: |
           set -e
           PROJECT_DIR=$(find . -maxdepth 4 -name "settings.gradle.kts" -printf "%h\n" | head -n 1)
           if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: No Android project or ZIP found in repo! Files present:"
-            find . -maxdepth 3
+            echo "Could not find settings.gradle.kts"
             exit 1
           fi
-          echo "Found project in: $PROJECT_DIR"
 
           curl -sL https://services.gradle.org/distributions/gradle-8.7-bin.zip -o /tmp/gradle-8.7.zip
           unzip -q /tmp/gradle-8.7.zip -d /tmp/
 
           cd "$PROJECT_DIR"
-          /tmp/gradle-8.7/bin/gradle assembleDebug --no-daemon --stacktrace
+          /tmp/gradle-8.7/bin/gradle assembleDebug --no-daemon
 
-          mkdir -p "$GITHUB_WORKSPACE/release_apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/release_apk/app-debug.apk"
+          mkdir -p "$GITHUB_WORKSPACE/apk_out"
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/apk_out/app-debug.apk"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: AnimeTosho-GoFile-Bot-APK
-          path: release_apk/app-debug.apk
+          path: apk_out/app-debug.apk
