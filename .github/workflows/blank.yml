@@ -26,15 +26,28 @@ jobs:
 
       - name: Locate Android project
         id: find
+        shell: bash
         run: |
-          SETTINGS=$(find . -maxdepth 4 \( -name settings.gradle.kts -o -name settings.gradle \) | head -n 1)
+          set -e
+          find_settings() { find . -maxdepth 5 \( -name settings.gradle.kts -o -name settings.gradle \) -not -path "./.git/*" | head -n 1; }
+          SETTINGS=$(find_settings)
           if [ -z "$SETTINGS" ]; then
-            echo "::error::No settings.gradle(.kts) found in the repo."
-            find . -maxdepth 3 -not -path "./.git/*" | head -60
+            echo "No Gradle project folders found, looking for zip files..."
+            mkdir -p _unzipped
+            n=0
+            while IFS= read -r z; do
+              n=$((n+1)); echo "Unzipping $z"
+              unzip -q -o "$z" -d "_unzipped/$n" || true
+            done < <(find . -maxdepth 3 -iname "*.zip" -not -path "./.git/*" -not -path "./_unzipped/*")
+            SETTINGS=$(find_settings)
+          fi
+          if [ -z "$SETTINGS" ]; then
+            TREE=$(find . -maxdepth 2 -not -path "./.git" -not -path "./.git/*" | tr '\n' ' ')
+            echo "::error::No Android project found. Files in repo: $TREE"
             exit 1
           fi
           DIR=$(dirname "$SETTINGS")
-          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+          echo "dir=$DIR" >> "${GITHUB_OUTPUT:-/dev/null}"
           echo "Project directory: $DIR"
 
       - name: Build debug APK
