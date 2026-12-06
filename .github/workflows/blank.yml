@@ -17,19 +17,29 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Unpack ZIP if uploaded unextracted
+        run: |
+          for z in *.zip; do
+            if [ -f "$z" ]; then
+              echo "Extracting $z..."
+              unzip -o "$z"
+            fi
+          done
+          ls -la
+
       - name: Accept Android SDK Licenses
         run: yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses || true
 
       - name: Install Gradle 8.7 & Build APK
         run: |
           set -e
-          PROJECT_DIR=$(find . -maxdepth 3 -name "settings.gradle.kts" -printf "%h\n" | head -n 1)
+          PROJECT_DIR=$(find . -maxdepth 4 -name "settings.gradle.kts" -printf "%h\n" | head -n 1)
           if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: settings.gradle.kts not found! Repository files:"
+            echo "ERROR: No Android project or ZIP found in repo! Files present:"
             find . -maxdepth 3
             exit 1
           fi
-          echo "Found Android project in: $PROJECT_DIR"
+          echo "Found project in: $PROJECT_DIR"
 
           curl -sL https://services.gradle.org/distributions/gradle-8.7-bin.zip -o /tmp/gradle-8.7.zip
           unzip -q /tmp/gradle-8.7.zip -d /tmp/
