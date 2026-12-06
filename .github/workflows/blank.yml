@@ -42,7 +42,16 @@ jobs:
           unzip -q /tmp/gradle-8.7.zip -d /tmp/
 
           cd "$PROJECT_DIR"
-          /tmp/gradle-8.7/bin/gradle assembleDebug --no-daemon
+          set +e
+          /tmp/gradle-8.7/bin/gradle assembleDebug --no-daemon --console=plain > /tmp/gradle.log 2>&1
+          EXIT_CODE=$?
+          set -e
+
+          if [ $EXIT_CODE -ne 0 ]; then
+            echo "=== GRADLE FAILURE LOG (LAST 80 LINES) ==="
+            tail -n 80 /tmp/gradle.log
+            exit $EXIT_CODE
+          fi
 
           mkdir -p "$GITHUB_WORKSPACE/apk_out"
           cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/apk_out/app-debug.apk"
