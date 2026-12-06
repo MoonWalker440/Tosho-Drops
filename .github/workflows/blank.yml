@@ -27,23 +27,32 @@ jobs:
       - name: Locate Android project
         id: find
         run: |
-          SETTINGS=$(find . -maxdepth 4 \( -name settings.gradle.kts -o -name settings.gradle \) -not -path "*/node_modules/*" | head -n 1)
+          SETTINGS=$(find . -maxdepth 4 \( -name settings.gradle.kts -o -name settings.gradle \) | head -n 1)
           if [ -z "$SETTINGS" ]; then
-            echo "::error::No settings.gradle(.kts) found anywhere in the repo. Upload the project files (app/, build.gradle.kts, settings.gradle.kts ...) to the repo."
-            echo "Repo contents:"; find . -maxdepth 3 -not -path "./.git/*" | head -60
+            echo "::error::No settings.gradle(.kts) found in the repo."
+            find . -maxdepth 3 -not -path "./.git/*" | head -60
             exit 1
           fi
           DIR=$(dirname "$SETTINGS")
-          echo "Project directory: $DIR"
           echo "dir=$DIR" >> "$GITHUB_OUTPUT"
-          ls -la "$DIR"
-
-      - name: Accept Android SDK licenses
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          echo "Project directory: $DIR"
 
       - name: Build debug APK
+        id: build
         working-directory: ${{ steps.find.outputs.dir }}
-        run: gradle assembleDebug --stacktrace --no-daemon
+        run: |
+          set -o pipefail
+          gradle assembleDebug --stacktrace --no-daemon 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Show the real error
+        if: failure() && steps.build.outcome == 'failure'
+        run: |
+          LOG="$RUNNER_TEMP/build.log"
+          grep -E '^e: |error: |What went wrong' -A4 "$LOG" | head -40 | while IFS= read -r line; do
+            echo "::error::${line}"
+          done
+          echo "---- last 40 lines ----"
+          tail -n 40 "$LOG"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -51,3 +60,11 @@ jobs:
           name: ToshoGoFileBot-debug-apk
           path: ${{ steps.find.outputs.dir }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: ${{ runner.temp }}/build.log
+          if-no-files-found: ignore
