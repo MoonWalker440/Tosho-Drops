@@ -33,6 +33,8 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
@@ -117,28 +119,45 @@ private const val BRIDGE_JS = """
     return innerWidth + 'x' + innerHeight + ' ' + out.join(' ').slice(0, 600);
   }
   // Odysee starts at 360p. Open Settings > Quality and take the top resolution.
-  var qStep = 0, qTries = 0;
-  function best() {
-    if (qStep >= 4 || ++qTries > 120) return;
-    if (qTries % 5 !== 0) return; // one step per ~1.25 s: the menu needs time to settle
-    if (qStep === 0) {
-      var s = document.querySelector('.media-button--settings');
-      if (s) { s.click(); qStep = 1; }
-    } else if (qStep === 1) {
-      var row = Array.prototype.find.call(document.querySelectorAll('.media-settings-menu__item'),
-        function (e) { return /quality/i.test(e.textContent); });
-      if (row) { row.click(); qStep = 2; }
-    } else if (qStep === 3) {
-      document.querySelector('.media-button--settings').click(); qStep = 4; // close the menu again
-    } else {
-      var opts =Array.prototype.filter.call(document.querySelectorAll('.media-settings-menu__option'),
-        function (e) { return /^\d+p$/.test(e.textContent.trim()); });
-      if (opts.length) {
-        opts.sort(function (a, b) { return parseInt(b.textContent) - parseInt(a.textContent); });
-        opts[0].click(); qStep = 3;
-      }
-    }
+  // pick(label): label = a quality name, or null for the highest. Reports the list to the app.
+  var qBusy = false, qStarted = false;
+  function until(get, then, n) {
+    var x = get();
+    if (x && (!x.length || x.length > 0)) { setTimeout(function () { then(x); }, 500); return; }
+    if ((n || 0) > 40) { qBusy = false; return; }
+    setTimeout(function () { until(get, then, (n || 0) + 1); }, 300);
   }
+  function pick(label) {
+    if (qBusy) return;
+    qBusy = true;
+    var gear = function () { return document.querySelector('.media-button--settings'); };
+    until(gear, function (g) {
+      g.click();
+      until(function () {
+        return Array.prototype.find.call(document.querySelectorAll('.media-settings-menu__item'),
+          function (e) { return /quality/i.test(e.textContent); });
+      }, function (row) {
+        row.click();
+        until(function () {
+          var o = Array.prototype.filter.call(document.querySelectorAll('.media-settings-menu__option'),
+            function (e) { return e.textContent.trim(); });
+          return o.length ? o : null;
+        }, function (opts) {
+          var names = opts.map(function (e) { return e.textContent.trim(); });
+          var nums = opts.filter(function (e) { return /^\d+p${'$'}/.test(e.textContent.trim()); });
+          nums.sort(function (a, b) { return parseInt(b.textContent) - parseInt(a.textContent); });
+          var target = label ? opts.filter(function (e) { return e.textContent.trim() === label; })[0] : nums[0];
+          if (target) target.click();
+          setTimeout(function () {
+            gear().click(); // close the menu again
+            Tosho.qualities(names.join(','), target ? target.textContent.trim() : '');
+            qBusy = false;
+          }, 500);
+        });
+      });
+    });
+  }
+  window.__t.quality = pick;
   setInterval(function () {
     if (!find()) {
       misses++;
@@ -147,7 +166,7 @@ private const val BRIDGE_JS = """
       return;
     }
     fit();
-    best();
+    if (!qStarted) { qStarted = true; pick(null); } // Odysee starts at 360p: take the top one
     if (!started) { started = true; v.controls = false; v.play().catch(function () {}); }
     var e = v.error;
     Tosho.state(
@@ -190,6 +209,9 @@ fun EmbedPlayerScreen(video: EmbedVideo, onClose: () -> Unit) {
     var landscape by remember { mutableStateOf(false) }
     var speedIndex by remember { mutableStateOf(0) }
     var dragging by remember { mutableStateOf<Float?>(null) }
+    var qualities by remember { mutableStateOf(emptyList<String>()) }
+    var quality by remember { mutableStateOf("") }
+    var qualityMenu by remember { mutableStateOf(false) }
     // Bumps on every touch so the auto-hide timer restarts.
     var touch by remember { mutableStateOf(0) }
 
@@ -208,6 +230,13 @@ fun EmbedPlayerScreen(video: EmbedVideo, onClose: () -> Unit) {
                         duration = dur.toFloat()
                         buffering = isBuffering
                         error = err
+                    }
+                }
+                @JavascriptInterface
+                fun qualities(all: String, current: String) {
+                    post {
+                        qualities = all.split(',').filter { it.isNotBlank() }
+                        quality = current
                     }
                 }
             }, "Tosho")
@@ -263,8 +292,8 @@ fun EmbedPlayerScreen(video: EmbedVideo, onClose: () -> Unit) {
     }
 
     // Hide the controls 3 s after the last touch, but only while playing.
-    LaunchedEffect(controls, playing, touch) {
-        if (controls && playing) {
+    LaunchedEffect(controls, playing, touch, qualityMenu) {
+        if (controls && playing && !qualityMenu) {
             kotlinx.coroutines.delay(3000)
             controls = false
         }
@@ -343,6 +372,36 @@ fun EmbedPlayerScreen(video: EmbedVideo, onClose: () -> Unit) {
                             .weight(1f)
                             .padding(end = 8.dp)
                     )
+                    if (qualities.isNotEmpty()) {
+                        Box {
+                            Text(
+                                text = quality.ifEmpty { "Quality" },
+                                color = Lime,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { qualityMenu = true; touch++ }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                            DropdownMenu(expanded = qualityMenu, onDismissRequest = { qualityMenu = false }) {
+                                qualities.forEach { q ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(q, fontWeight = if (q == quality) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (q == quality) Lime else Color.Unspecified)
+                                        },
+                                        onClick = {
+                                            qualityMenu = false
+                                            quality = q
+                                            js("quality('$q')")
+                                            touch++
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Text(
                         text = SPEEDS[speedIndex].toString().removeSuffix(".0") + "x",
                         color = Lime,
