@@ -1,5 +1,11 @@
 package com.tosho.gofilebot
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -275,18 +281,35 @@ fun DashboardTab(
                         shape = RoundedCornerShape(14.dp)
                     )
 
+                    // The button shows what is actually stored: "Saved" once DataStore holds exactly
+                    // what is typed (so tapping Save flips it only after the write landed).
+                    val edited = tokenInput.trim() != savedToken || chatIdInput.trim() != savedChatId
+                    val stored = !edited && savedToken.isNotEmpty() && savedChatId.isNotEmpty()
                     Button(
                         onClick = { onSaveCredentials(tokenInput, chatIdInput) },
+                        enabled = edited,
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.background
+                            contentColor = MaterialTheme.colorScheme.background,
+                            disabledContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            disabledContentColor = MaterialTheme.colorScheme.primary
                         ),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Icon(Icons.Rounded.Save, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Save Credentials", fontWeight = FontWeight.Bold)
+                        AnimatedContent(
+                            targetState = stored,
+                            transitionSpec = {
+                                (fadeIn(tween(200)) + scaleIn(tween(260), initialScale = 0.7f)) togetherWith fadeOut(tween(120))
+                            },
+                            label = "save state"
+                        ) { isStored ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(if (isStored) Icons.Rounded.CheckCircle else Icons.Rounded.Save, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (isStored) "Saved" else "Save Credentials", fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
             }
