@@ -116,6 +116,29 @@ private const val BRIDGE_JS = """
     })(document.body, 0);
     return innerWidth + 'x' + innerHeight + ' ' + out.join(' ').slice(0, 600);
   }
+  // Odysee starts at 360p. Open Settings > Quality and take the top resolution.
+  var qStep = 0, qTries = 0;
+  function best() {
+    if (qStep >= 4 || ++qTries > 120) return;
+    if (qTries % 5 !== 0) return; // one step per ~1.25 s: the menu needs time to settle
+    if (qStep === 0) {
+      var s = document.querySelector('.media-button--settings');
+      if (s) { s.click(); qStep = 1; }
+    } else if (qStep === 1) {
+      var row = Array.prototype.find.call(document.querySelectorAll('.media-settings-menu__item'),
+        function (e) { return /quality/i.test(e.textContent); });
+      if (row) { row.click(); qStep = 2; }
+    } else if (qStep === 3) {
+      document.querySelector('.media-button--settings').click(); qStep = 4; // close the menu again
+    } else {
+      var opts =Array.prototype.filter.call(document.querySelectorAll('.media-settings-menu__option'),
+        function (e) { return /^\d+p$/.test(e.textContent.trim()); });
+      if (opts.length) {
+        opts.sort(function (a, b) { return parseInt(b.textContent) - parseInt(a.textContent); });
+        opts[0].click(); qStep = 3;
+      }
+    }
+  }
   setInterval(function () {
     if (!find()) {
       misses++;
@@ -124,6 +147,7 @@ private const val BRIDGE_JS = """
       return;
     }
     fit();
+    best();
     if (!started) { started = true; v.controls = false; v.play().catch(function () {}); }
     var e = v.error;
     Tosho.state(
