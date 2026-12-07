@@ -123,7 +123,7 @@ object DownloadCenter {
                 throw e
             } catch (e: Exception) {
                 val msg = when (e) {
-                    is java.net.ConnectException, is java.net.SocketTimeoutException, is java.net.UnknownHostException ->
+                    is java.net.ConnectException, is java.io.InterruptedIOException, is java.net.UnknownHostException ->
                         "Can't reach Gofile. Your network may block it - try a VPN or mobile data."
                     else -> e.localizedMessage ?: "Download failed"
                 }

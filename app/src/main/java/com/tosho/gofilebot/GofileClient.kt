@@ -24,6 +24,9 @@ class GofileClient {
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
 
+    /** Lookups give up after 15 s in total, so an unreachable Gofile fails fast. */
+    private val api = client.newBuilder().callTimeout(15, TimeUnit.SECONDS).build()
+
     @Volatile
     private var guestToken: String? = null
 
@@ -36,7 +39,7 @@ class GofileClient {
             .header("User-Agent", UA)
             .post("{}".toRequestBody("application/json".toMediaType()))
             .build()
-        client.newCall(req).execute().use { resp ->
+        api.newCall(req).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) throw IOException(httpError("Gofile account error", resp.code, resp.header("Retry-After"), body))
             val t = JSONObject(body).optJSONObject("data")?.optString("token").orEmpty()
@@ -61,7 +64,7 @@ class GofileClient {
                     .header("X-Website-Token", WEBSITE_TOKEN)
                     .header("User-Agent", UA)
                     .build()
-                client.newCall(req).execute().use { resp ->
+                api.newCall(req).execute().use { resp ->
                     val body = resp.body?.string().orEmpty()
                     if (resp.code == 429) throw RateLimited(httpError("Gofile error", resp.code, resp.header("Retry-After"), body))
                     if (!resp.isSuccessful) throw IOException(httpError("Gofile error", resp.code, resp.header("Retry-After"), body))
@@ -75,6 +78,10 @@ class GofileClient {
                 }
             } catch (e: RateLimited) {
                 throw e // asking again right away (with a new guest account) only makes it worse
+            } catch (e: java.io.InterruptedIOException) {
+                throw e // timed out: Gofile is not reachable, a second try would only double the wait
+            } catch (e: java.net.ConnectException) {
+                throw e
             } catch (e: IOException) {
                 last = e
             }
