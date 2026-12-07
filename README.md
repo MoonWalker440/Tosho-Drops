@@ -73,7 +73,9 @@ app/src/main/java/com/tosho/gofilebot/
   ReleaseNotifier.kt     phone notifications for watched uploaders
   DataStoreManager.kt    saved settings
   SettingsScreen.kt      theme, start screen, release alerts
-  Tap.kt                 lightweight tap modifier for feed rows
+  RowParts.kt            shared card parts: download/play buttons, chips, animations
+  KeyedState.kt          per-key Compose state (one row's update redraws only that row)
+  Tap.kt                 tap modifier with springy press animation
 ```
 
 ## Requirements
