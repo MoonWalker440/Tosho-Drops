@@ -55,7 +55,19 @@ jobs:
         working-directory: ${{ steps.find.outputs.dir }}
         run: |
           set -o pipefail
-          gradle assembleDebug --stacktrace --no-daemon 2>&1 | tee "$RUNNER_TEMP/build.log"
+          # Maven Central sometimes answers "429 Too Many Requests". Wait and retry on download errors.
+          for attempt in 1 2 3 4; do
+            echo "=== Build attempt $attempt ==="
+            if gradle assembleDebug --stacktrace --no-daemon 2>&1 | tee "$RUNNER_TEMP/build.log"; then
+              exit 0
+            fi
+            if grep -qE "Too Many Requests|Could not GET|Could not resolve|Read timed out|Connection reset" "$RUNNER_TEMP/build.log" && [ "$attempt" -lt 4 ]; then
+              echo "Download problem, waiting 60s before retry..."
+              sleep 60
+            else
+              exit 1
+            fi
+          done
 
       - name: Show the real error
         if: failure() && steps.build.outcome == 'failure'
@@ -70,7 +82,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: ToshoGoFileBot-debug-apk
+          name: ToshoDrops-debug-apk
           path: ${{ steps.find.outputs.dir }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
