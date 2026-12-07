@@ -3,13 +3,17 @@ package com.tosho.gofilebot
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.pm.ActivityInfo
-import android.view.View
 import android.view.WindowManager
-import android.webkit.WebChromeClient
+import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,83 +21,193 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 
 /** A video that only plays in its site's own embed player (Odysee for the Donghua page). */
 data class EmbedVideo(val url: String, val title: String)
 
 /**
- * Plays [video] in its site's own embed player, full screen. Odysee only serves animexin's
- * unlisted videos to that player, so this is the one way they play. The player's own
- * fullscreen button goes landscape; Back leaves fullscreen first, then closes.
+ * Runs inside Odysee's embed page. It leaves the page's own <video> element playing (Odysee only
+ * serves these videos to its own player) but stretches it over the whole page, and reports its
+ * state to the app, which draws the controls.
  */
-@SuppressLint("SetJavaScriptEnabled")
+private const val BRIDGE_JS = """
+(function () {
+  if (window.__t) return;
+  var v = null;
+  function find() { v = document.querySelector('video'); return v; }
+  window.__t = {
+    play: function () { if (find()) v.play(); },
+    pause: function () { if (find()) v.pause(); },
+    seek: function (s) { if (find()) v.currentTime = s; },
+    rate: function (r) { if (find()) v.playbackRate = r; }
+  };
+  var css = document.createElement('style');
+  css.textContent = 'video{position:fixed!important;top:0!important;left:0!important;width:100vw!important;height:100vh!important;z-index:2147483647!important;background:#000!important;object-fit:contain!important}';
+  document.head.appendChild(css);
+  var started = false;
+  setInterval(function () {
+    if (!find()) { Tosho.state(false, 0, 0, true, ''); return; }
+    if (!started) { started = true; v.controls = false; v.play().catch(function () {}); }
+    var e = v.error;
+    Tosho.state(
+      !v.paused,
+      v.currentTime || 0,
+      isFinite(v.duration) ? v.duration : 0,
+      !e && (v.readyState < 3) && !v.paused || v.seeking,
+      e ? ('code ' + e.code + (e.message ? ': ' + e.message : '')) : ''
+    );
+  }, 250);
+})();
+"""
+
+private val SPEEDS = floatArrayOf(1f, 1.25f, 1.5f, 2f, 0.75f)
+
+private fun clock(seconds: Float): String {
+    val s = seconds.toInt().coerceAtLeast(0)
+    val h = s / 3600
+    val m = (s % 3600) / 60
+    val sec = s % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
+}
+
+/**
+ * Plays [video] in Odysee's own embed player with the app's controls on top: play/pause,
+ * double-tap to skip 10 s, seek bar, speed and landscape. Back leaves landscape first, then closes.
+ */
+@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @Composable
 fun EmbedPlayerScreen(video: EmbedVideo, onClose: () -> Unit) {
     val context = LocalContext.current
     val activity = context as? Activity
-    var fullscreenView by remember { mutableStateOf<View?>(null) }
 
-    val chrome = remember {
-        object : WebChromeClient() {
-            private var callback: CustomViewCallback? = null
+    var playing by remember { mutableStateOf(false) }
+    var position by remember { mutableFloatStateOf(0f) }
+    var duration by remember { mutableFloatStateOf(0f) }
+    var buffering by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf("") }
+    var controls by remember { mutableStateOf(true) }
+    var landscape by remember { mutableStateOf(false) }
+    var speedIndex by remember { mutableStateOf(0) }
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    // Bumps on every touch so the auto-hide timer restarts.
+    var touch by remember { mutableStateOf(0) }
 
-            override fun onShowCustomView(view: View, callback: CustomViewCallback) {
-                this.callback = callback
-                fullscreenView = view
-                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            }
-
-            override fun onHideCustomView() {
-                callback?.onCustomViewHidden()
-                callback = null
-                fullscreenView = null
-                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            }
-        }
-    }
     val webView = remember {
         WebView(context).apply {
             setBackgroundColor(android.graphics.Color.BLACK)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
-            webViewClient = WebViewClient()
-            webChromeClient = chrome
-            loadUrl(video.url)
+            addJavascriptInterface(object {
+                @JavascriptInterface
+                fun state(isPlaying: Boolean, pos: Double, dur: Double, isBuffering: Boolean, err: String) {
+                    post {
+                        playing = isPlaying
+                        position = pos.toFloat()
+                        duration = dur.toFloat()
+                        buffering = isBuffering
+                        error = err
+                    }
+                }
+            }, "Tosho")
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String?) {
+                    view.evaluateJavascript(BRIDGE_JS, null)
+                }
+            }
+            // Odysee's player lays itself out from the size it sees on load, so wait for a real size.
+            addOnLayoutChangeListener(object : android.view.View.OnLayoutChangeListener {
+                override fun onLayoutChange(
+                    v: android.view.View, l: Int, t: Int, r: Int, b: Int,
+                    ol: Int, ot: Int, or2: Int, ob: Int
+                ) {
+                    if (r - l > 0 && b - t > 0) {
+                        v.removeOnLayoutChangeListener(this)
+                        loadUrl(video.url)
+                    }
+                }
+            })
         }
     }
 
+    fun js(call: String) = webView.evaluateJavascript("window.__t&&window.__t.$call", null)
+    fun seekTo(seconds: Float) {
+        val target = seconds.coerceIn(0f, if (duration > 0f) duration else seconds)
+        position = target
+        js("seek($target)")
+    }
+    fun setLandscape(on: Boolean) {
+        landscape = on
+        activity?.requestedOrientation =
+            if (on) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+
     BackHandler {
-        if (fullscreenView != null) chrome.onHideCustomView() else onClose()
+        if (landscape) setLandscape(false) else onClose()
     }
 
     DisposableEffect(Unit) {
-        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val window = activity?.window
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val bars = window?.let { WindowInsetsControllerCompat(it, it.decorView) }
+        if (window != null) WindowCompat.setDecorFitsSystemWindows(window, false)
+        bars?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        bars?.hide(WindowInsetsCompat.Type.systemBars())
         onDispose {
             webView.destroy()
-            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            bars?.show(WindowInsetsCompat.Type.systemBars())
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
+    // Hide the controls 3 s after the last touch, but only while playing.
+    LaunchedEffect(controls, playing, touch) {
+        if (controls && playing) {
+            kotlinx.coroutines.delay(3000)
+            controls = false
         }
     }
 
@@ -102,46 +216,162 @@ fun EmbedPlayerScreen(video: EmbedVideo, onClose: () -> Unit) {
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        Column(
+        AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
+
+        // Catches every touch so the web page never sees one; taps toggle the controls.
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onClose) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = { controls = !controls; touch++ },
+                        onDoubleTap = { at ->
+                            seekTo(position + if (at.x < size.width / 2f) -10f else 10f)
+                            controls = true; touch++
+                        }
+                    )
                 }
-                Text(
-                    video.title,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(end = 12.dp)
-                )
-            }
-            AndroidView(
-                factory = { webView },
+        )
+
+        if (buffering && error.isEmpty()) {
+            CircularProgressIndicator(
+                color = Lime,
+                strokeWidth = 3.dp,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
+                    .align(Alignment.Center)
+                    .size(56.dp)
             )
         }
 
-        fullscreenView?.let { view ->
-            AndroidView(
-                factory = { view },
+        if (error.isNotEmpty()) {
+            Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black)
-            )
+                    .align(Alignment.Center)
+                    .padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("Can't play this video", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(error, color = Color(0xFFB0B0B8), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                TextButton(onClick = { error = ""; buffering = true; webView.reload() }) {
+                    Text("Retry", color = Lime, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = controls, enter = fadeIn(), exit = fadeOut()) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                // top bar
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
+                        .statusBarsPadding()
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onClose) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+                    }
+                    Text(
+                        video.title,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
+                    )
+                    Text(
+                        text = SPEEDS[speedIndex].toString().removeSuffix(".0") + "x",
+                        color = Lime,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable {
+                                speedIndex = (speedIndex + 1) % SPEEDS.size
+                                js("rate(${SPEEDS[speedIndex]})")
+                                touch++
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+
+                // centre buttons
+                Row(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalArrangement = Arrangement.spacedBy(28.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { seekTo(position - 10f); touch++ }, modifier = Modifier.size(52.dp)) {
+                        Icon(Icons.Rounded.Replay10, "Back 10 seconds", tint = Color.White, modifier = Modifier.size(36.dp))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(68.dp)
+                            .clip(CircleShape)
+                            .background(Lime)
+                            .clickable {
+                                js(if (playing) "pause()" else "play()")
+                                touch++
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (playing) "Pause" else "Play",
+                            tint = OnLime,
+                            modifier = Modifier.size(40.dp)
+                        )
+                    }
+                    IconButton(onClick = { seekTo(position + 10f); touch++ }, modifier = Modifier.size(52.dp)) {
+                        Icon(Icons.Rounded.Forward10, "Forward 10 seconds", tint = Color.White, modifier = Modifier.size(36.dp))
+                    }
+                }
+
+                // bottom bar
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000))))
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Slider(
+                        value = (dragging ?: position).coerceIn(0f, if (duration > 0f) duration else 1f),
+                        onValueChange = { dragging = it; touch++ },
+                        onValueChangeFinished = {
+                            dragging?.let { seekTo(it) }
+                            dragging = null
+                        },
+                        valueRange = 0f..(if (duration > 0f) duration else 1f),
+                        colors = SliderDefaults.colors(
+                            thumbColor = Lime,
+                            activeTrackColor = Lime,
+                            inactiveTrackColor = Color(0x55FFFFFF)
+                        )
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            clock(dragging ?: position) + " / " + clock(duration),
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { setLandscape(!landscape); touch++ }) {
+                            Icon(
+                                if (landscape) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                contentDescription = "Rotate",
+                                tint = Color.White
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -115,7 +115,12 @@ object DownloadCenter {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                setState(releaseId, DlState.Failed(e.localizedMessage ?: "Download failed"))
+                val msg = when (e) {
+                    is java.net.ConnectException, is java.net.SocketTimeoutException, is java.net.UnknownHostException ->
+                        "Can't reach Gofile. Your network may block it - try a VPN or mobile data."
+                    else -> e.localizedMessage ?: "Download failed"
+                }
+                setState(releaseId, DlState.Failed(msg))
             }
         }
     }
