@@ -86,8 +86,7 @@ class DonghuaClient {
             ?: throw IOException("Unknown Odysee link")
         val claim = resolveClaim(lbry)
 
-        val candidates = DonghuaParser.streamCandidates(claim)
-        val url = candidates.firstOrNull { works(it) } ?: candidates.first()
+        val url = streamingUrl(claim, DonghuaParser.signatureFromEmbed(embed))
 
         val quality = DonghuaParser.qualityLabel(claim.height)
         val ext = claim.sourceName.substringAfterLast('.', "").lowercase().takeIf { it in setOf("mp4", "mkv", "webm", "m4v") } ?: "mp4"
@@ -140,12 +139,37 @@ class DonghuaClient {
         throw IOException(last?.localizedMessage ?: "Could not reach Odysee")
     }
 
-    /** True when the server answers a tiny ranged request (so the link is playable). */
-    private fun works(url: String): Boolean = try {
-        val req = Request.Builder().url(url).header("User-Agent", ua).header("Range", "bytes=0-1").build()
-        client.newCall(req).execute().use { it.isSuccessful }
-    } catch (e: Exception) {
-        false
+    /**
+     * Asks Odysee for the video's stream link, the same call its own player makes. Unlisted
+     * videos need [signature]; without it Odysee answers "missing required signature param".
+     * Throws IOException with Odysee's own message when it refuses.
+     */
+    private fun streamingUrl(claim: OdyseeClaim, signature: OdyseeSignature?): String {
+        val params = JSONObject()
+            .put("uri", "lbry://" + claim.name + "#" + claim.claimId)
+            .put("save_file", false)
+        if (signature != null) {
+            params.put("signature", signature.signature).put("signature_ts", signature.ts)
+        }
+        val payload = JSONObject()
+            .put("jsonrpc", "2.0")
+            .put("method", "get")
+            .put("params", params)
+            .put("id", 1)
+            .toString()
+        val req = Request.Builder().url("https://api.na-backend.odysee.com/api/v1/proxy?m=get")
+            .header("User-Agent", ua)
+            .post(payload.toRequestBody("application/json".toMediaType())).build()
+        client.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw IOException("Odysee error " + resp.code)
+            val json = JSONObject(body)
+            val result = json.optJSONObject("result") ?: throw IOException("Odysee gave no stream link")
+            result.optJSONObject("error")?.let { throw IOException("Odysee: " + it.optString("message", "refused")) }
+            val url = result.optString("streaming_url", "")
+            if (url.isBlank()) throw IOException("Odysee gave no stream link")
+            return url
+        }
     }
 
     private fun get(url: String): Request = Request.Builder()

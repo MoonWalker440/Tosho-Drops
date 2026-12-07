@@ -1,7 +1,6 @@
 package com.tosho.gofilebot
 
 import java.net.URLDecoder
-import java.net.URLEncoder
 import java.util.Base64
 
 /** One episode listed on animexin.dev. */
@@ -15,6 +14,9 @@ data class OdyseeClaim(
     val sourceName: String,
     val height: Int
 )
+
+/** Odysee's access signature for an unlisted video. */
+data class OdyseeSignature(val signature: String, val ts: String)
 
 /**
  * Pure Kotlin helpers for the Donghua section (no Android classes, so they can be tested anywhere):
@@ -130,17 +132,18 @@ object DonghuaParser {
         }
     }
 
-    /** Direct links Odysee serves for a free video, best first. */
-    fun streamCandidates(c: OdyseeClaim): List<String> {
-        val name = URLEncoder.encode(c.name, "UTF-8").replace("+", "%20")
-        val sd = c.sdHash.take(6)
-        fun link(host: String, v: String) =
-            "https://" + host + "/api/" + v + "/streams/free/" + name + "/" + c.claimId + "/" + sd + ".mp4"
-        return listOf(
-            link("player.odycdn.com", "v3"),
-            link("player.odycdn.com", "v4"),
-            link("cdn.lbryplayer.xyz", "v3")
-        )
+    /**
+     * The signature an embed link carries (?signature=..&signature_ts=..). animexin's Odysee
+     * videos are unlisted: Odysee only hands out their stream link when this is passed along.
+     */
+    fun signatureFromEmbed(embed: String): OdyseeSignature? {
+        val params = embed.substringAfter('?', "").substringBefore('#').split('&').mapNotNull { p ->
+            val i = p.indexOf('=')
+            if (i <= 0) null else p.substring(0, i) to URLDecoder.decode(p.substring(i + 1), "UTF-8")
+        }.toMap()
+        val signature = params["signature"]
+        val ts = params["signature_ts"]
+        return if (!signature.isNullOrBlank() && !ts.isNullOrBlank()) OdyseeSignature(signature, ts) else null
     }
 
     fun qualityLabel(height: Int): String = if (height > 0) height.toString() + "p" else ""

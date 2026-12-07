@@ -64,6 +64,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
@@ -105,7 +106,9 @@ fun PlayerScreen(playlist: List<DownloadedVideo>, startPath: String, onClose: ()
             }
 
             override fun onPlayerError(e: PlaybackException) {
-                error = "This video can't be played on this device."
+                // Say what actually failed: a server refusal reads very differently from a codec problem.
+                val http = (e.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+                error = if (http != null) "The server refused the video (HTTP $http)" else e.errorCodeName
             }
         }
         player.addListener(listener)
@@ -186,13 +189,15 @@ fun PlayerScreen(playlist: List<DownloadedVideo>, startPath: String, onClose: ()
         )
 
         error?.let {
-            Text(
-                it,
-                color = Color.White,
+            Column(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(32.dp)
-            )
+                    .padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("Can't play this video", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(it, color = Color(0xFFA3A9B3), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+            }
         }
 
         AnimatedVisibility(
@@ -248,8 +253,8 @@ fun PlayerScreen(playlist: List<DownloadedVideo>, startPath: String, onClose: ()
                     }
                 }
 
-                // ---- centre controls
-                Row(
+                // ---- centre controls (hidden after an error: there is nothing to play)
+                if (error == null) Row(
                     modifier = Modifier.align(Alignment.Center),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(22.dp)
