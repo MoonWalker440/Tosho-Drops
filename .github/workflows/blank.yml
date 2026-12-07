@@ -102,6 +102,17 @@ jobs:
           path: ${{ steps.find.outputs.dir }}/app/build/outputs/apk/release/*.apk
           if-no-files-found: ignore
 
+      - name: Report baseline profile in APKs
+        if: always()
+        working-directory: ${{ steps.find.outputs.dir }}
+        run: |
+          for apk in app/build/outputs/apk/*/*.apk; do
+            [ -f "$apk" ] || continue
+            prof=$(unzip -l "$apk" | grep -o 'assets/dexopt/[^ ]*' | tr '\n' ' ')
+            pi=$(unzip -p "$apk" 'classes*.dex' | grep -ac 'androidx/profileinstaller/ProfileInstallReceiver')
+            echo "::notice title=profile $(basename "$apk")::dexopt=[${prof:-none}] profileinstaller_refs=$pi"
+          done
+
       - name: Upload build log
         if: always()
         uses: actions/upload-artifact@v4
