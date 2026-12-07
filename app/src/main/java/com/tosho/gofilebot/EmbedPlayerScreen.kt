@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -194,6 +195,7 @@ private fun clock(seconds: Float): String {
  * Plays [video] in Odysee's own embed player with the app's controls on top: play/pause,
  * double-tap to skip 10 s, seek bar, speed and landscape. Back leaves landscape first, then closes.
  */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @Composable
 fun EmbedPlayerScreen(video: EmbedVideo, onClose: () -> Unit) {
@@ -431,7 +433,7 @@ fun EmbedPlayerScreen(video: EmbedVideo, onClose: () -> Unit) {
                         modifier = Modifier
                             .size(68.dp)
                             .clip(CircleShape)
-                            .background(Lime)
+                            .background(Color(0x80000000))
                             .clickable {
                                 js(if (playing) "pause()" else "play()")
                                 touch++
@@ -441,8 +443,8 @@ fun EmbedPlayerScreen(video: EmbedVideo, onClose: () -> Unit) {
                         Icon(
                             if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = if (playing) "Pause" else "Play",
-                            tint = OnLime,
-                            modifier = Modifier.size(40.dp)
+                            tint = Color.White,
+                            modifier = Modifier.size(42.dp)
                         )
                     }
                     IconButton(onClick = { seekTo(position + 10f); touch++ }, modifier = Modifier.size(52.dp)) {
@@ -459,26 +461,15 @@ fun EmbedPlayerScreen(video: EmbedVideo, onClose: () -> Unit) {
                         .navigationBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 4.dp)
                 ) {
-                    Slider(
-                        value = (dragging ?: position).coerceIn(0f, if (duration > 0f) duration else 1f),
-                        onValueChange = { dragging = it; touch++ },
-                        onValueChangeFinished = {
-                            dragging?.let { seekTo(it) }
-                            dragging = null
-                        },
-                        valueRange = 0f..(if (duration > 0f) duration else 1f),
-                        colors = SliderDefaults.colors(
-                            thumbColor = Lime,
-                            activeTrackColor = Lime,
-                            inactiveTrackColor = Color(0x55FFFFFF)
-                        )
-                    )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             clock(dragging ?: position) + " / " + clock(duration),
                             color = Color.White,
-                            fontSize = 12.sp,
-                            modifier = Modifier.weight(1f)
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = 4.dp)
                         )
                         IconButton(onClick = { setLandscape(!landscape); touch++ }) {
                             Icon(
@@ -488,6 +479,28 @@ fun EmbedPlayerScreen(video: EmbedVideo, onClose: () -> Unit) {
                             )
                         }
                     }
+                    Slider(
+                        value = (dragging ?: position).coerceIn(0f, if (duration > 0f) duration else 1f),
+                        onValueChange = { dragging = it; touch++ },
+                        onValueChangeFinished = {
+                            dragging?.let { seekTo(it) }
+                            dragging = null
+                        },
+                        valueRange = 0f..(if (duration > 0f) duration else 1f),
+                        thumb = {
+                            Box(Modifier.size(14.dp).clip(CircleShape).background(Lime))
+                        },
+                        track = { state ->
+                            SliderDefaults.Track(
+                                sliderState = state,
+                                modifier = Modifier.height(3.dp),
+                                colors = SliderDefaults.colors(
+                                    activeTrackColor = Lime,
+                                    inactiveTrackColor = Color(0x55FFFFFF)
+                                )
+                            )
+                        }
+                    )
                 }
             }
         }
