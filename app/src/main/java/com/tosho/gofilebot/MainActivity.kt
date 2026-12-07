@@ -1,0 +1,272 @@
+package com.tosho.gofilebot
+
+import android.Manifest
+import android.graphics.Color as AndroidColor
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.delay
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RssFeed
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+        )
+        DownloadCenter.init(applicationContext)
+
+        // If the bot is on, make sure the next check is planned (e.g. after a phone restart).
+        lifecycleScope.launch {
+            ToshoScanWorker.ensureScheduled(applicationContext, DataStoreManager(applicationContext))
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerForActivityResult(ActivityResultContracts.RequestPermission()) {}.launch(
+                Manifest.permission.POST_NOTIFICATIONS
+            )
+        }
+
+        setContent {
+            val dataStore = remember { DataStoreManager(applicationContext) }
+            val modeKey by dataStore.themeModeFlow.collectAsState(initial = ThemeMode.AMOLED.key)
+            ToshoDropsTheme(ThemeMode.fromKey(modeKey)) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    var showSplash by rememberSaveable { mutableStateOf(true) }
+                    LaunchedEffect(Unit) {
+                        delay(2600)
+                        showSplash = false
+                    }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        MainScreen(dataStore)
+                        AnimatedVisibility(
+                            visible = showSplash,
+                            enter = fadeIn(tween(0)),
+                            exit = fadeOut(tween(450))
+                        ) {
+                            SplashScreen()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private enum class Page(val key: String, val label: String, val icon: ImageVector) {
+    BOT("bot", "Tosho Bot", Icons.Rounded.SmartToy),
+    FEED("feed", "Animetosho Feed", Icons.Rounded.RssFeed),
+    SETTINGS("settings", "Settings", Icons.Rounded.Settings)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MainScreen(dataStore: DataStoreManager) {
+    val scope = rememberCoroutineScope()
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val feedController = remember { FeedController(scope) }
+
+    // The default home page is applied once, as soon as the setting has been read.
+    val homeSetting by dataStore.defaultHomeFlow.collectAsState(initial = null)
+    var pageKey by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(homeSetting) {
+        if (pageKey == null && homeSetting != null) pageKey = homeSetting
+    }
+    val page = Page.values().firstOrNull { it.key == pageKey }
+
+    var playPath by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = drawerState.isOpen) {
+        scope.launch { drawerState.close() }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (page != null) {
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                drawerContent = {
+                    ModalDrawerSheet(
+                        drawerContainerColor = MaterialTheme.colorScheme.background,
+                        drawerContentColor = MaterialTheme.colorScheme.onBackground
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 28.dp, vertical = 28.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Image(
+                                painter = painterResource(R.drawable.ic_logo),
+                                contentDescription = "Tosho Drops logo",
+                                modifier = Modifier.size(width = 34.dp, height = 40.dp)
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Column {
+                                Text(
+                                    "Tosho Drops",
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                                Text(
+                                    "AnimeTosho · Gofile",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Page.values().forEach { p ->
+                            NavigationDrawerItem(
+                                label = { Text(p.label, fontWeight = FontWeight.SemiBold) },
+                                icon = { Icon(p.icon, contentDescription = null) },
+                                selected = page == p,
+                                onClick = {
+                                    pageKey = p.key
+                                    scope.launch { drawerState.close() }
+                                },
+                                modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                                colors = NavigationDrawerItemDefaults.colors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                                    selectedTextColor = MaterialTheme.colorScheme.onPrimary,
+                                    unselectedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onBackground
+                                )
+                            )
+                        }
+                    }
+                }
+            ) {
+                Scaffold(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    topBar = {
+                        TopAppBar(
+                            title = {
+                                Text(
+                                    page.label,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                            },
+                            navigationIcon = {
+                                IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                                    Icon(
+                                        Icons.Rounded.Menu,
+                                        contentDescription = "Menu",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            },
+                            actions = {
+                                if (page == Page.FEED) {
+                                    IconButton(onClick = {
+                                        if (feedController.searchOpen) feedController.closeSearch()
+                                        else feedController.openSearch()
+                                    }) {
+                                        Icon(
+                                            if (feedController.searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                                            contentDescription = "Search",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    IconButton(onClick = { feedController.refresh() }) {
+                                        Icon(
+                                            Icons.Rounded.Refresh,
+                                            contentDescription = "Refresh feed",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.background
+                            )
+                        )
+                    }
+                ) { padding ->
+                    Box(modifier = Modifier.padding(padding).fillMaxSize()) {
+                        when (page) {
+                            Page.BOT -> BotScreen(dataStore)
+                            Page.FEED -> FeedScreen(
+                                controller = feedController,
+                                onPlay = { path -> playPath = path }
+                            )
+                            Page.SETTINGS -> SettingsScreen(dataStore)
+                        }
+                    }
+                }
+            }
+        }
+
+        playPath?.let { path ->
+            PlayerScreen(
+                playlist = DownloadCenter.videos.value,
+                startPath = path,
+                onClose = { playPath = null }
+            )
+        }
+    }
+}

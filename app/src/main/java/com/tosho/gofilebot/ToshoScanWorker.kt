@@ -1,0 +1,303 @@
+package com.tosho.gofilebot
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.ServiceInfo
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import androidx.work.workDataOf
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.TimeUnit
+
+class ToshoScanWorker(
+    appContext: Context,
+    workerParams: WorkerParameters
+) : CoroutineWorker(appContext, workerParams) {
+
+    private val dataStore = DataStoreManager(appContext)
+    private val toshoApi = ToshoApiClient()
+    private val telegramApi = TelegramClient()
+
+    override suspend fun doWork(): Result {
+        val manual = inputData.getBoolean(KEY_MANUAL, false)
+        val window = dataStore.postWindowFlow.first()
+
+        // Only one scan may run at a time. Two scans running together was the main
+        // reason the same release got posted twice.
+        val result = scanMutex.withLock {
+            if (!manual && window.enabled && !ScanSchedule.isInWindow(window, System.currentTimeMillis())) {
+                dataStore.appendLog(
+                    "Outside posting hours (" + ScanSchedule.formatRange(window) + "). Releases will wait."
+                )
+                Result.success()
+            } else {
+                runScan()
+            }
+        }
+
+        // Plan the next check (one interval from now, or when the posting hours open).
+        if (result !is Result.Failure && dataStore.isRunningFlow.first()) {
+            try {
+                scheduleNext(applicationContext, dataStore)
+            } catch (e: Exception) {
+                dataStore.appendLog("Could not schedule next check: " + (e.localizedMessage ?: "error"))
+            }
+        }
+        return result
+    }
+
+    private suspend fun runScan(): Result {
+        val token = dataStore.botTokenFlow.first()
+        val chatId = dataStore.chatIdFlow.first()
+
+        if (token.isBlank() || chatId.isBlank()) {
+            dataStore.appendLog("Missing Bot Token or Chat ID.")
+            return Result.failure()
+        }
+
+        try {
+            setForeground(createForegroundInfo())
+        } catch (e: Exception) {
+            // Android may refuse a foreground start from the background; scan anyway.
+        }
+
+        try {
+            val blocked = dataStore.getBlockedUploaders()
+            val handled = (dataStore.getPostedIds() + dataStore.getIgnoredIds()).toMutableSet()
+            val postedLinks = dataStore.getPostedLinkUrls().toMutableSet()
+            val pending = dataStore.getPendingEntries()
+
+            val intervalHours = dataStore.scanIntervalHoursFlow.first()
+            // First ever scan: only the newest page, so old releases are not flooded into the chat.
+            val latestIds = if (handled.isEmpty()) {
+                toshoApi.fetchLatestFeedIds()
+            } else {
+                toshoApi.fetchNewFeedIds(handled, ScanSchedule.pagesFor(intervalHours))
+            }
+            val toCheck = (pending.keys + latestIds)
+                .filterNot { handled.contains(it) }
+                .distinct()
+                .sortedBy { it.toLongOrNull() ?: Long.MAX_VALUE }
+                .takeLast(MAX_PER_SCAN)
+
+            var sentCount = 0
+            for (id in toCheck) {
+                try {
+                    val firstSeen = pending[id]
+                    if (firstSeen != null && System.currentTimeMillis() - firstSeen > PENDING_TTL_MS) {
+                        dataStore.markIgnored(id)
+                        handled.add(id)
+                        dataStore.appendLog("Gave up waiting for GoFile (#" + id + ")")
+                        continue
+                    }
+
+                    val meta = toshoApi.fetchMeta(id) ?: continue
+
+                    if (blocked.any { it.equals(meta.uploader, ignoreCase = true) }) {
+                        dataStore.markIgnored(id)
+                        handled.add(id)
+                        dataStore.appendLog("Skipped blocked uploader [" + meta.uploader + "] (#" + id + ")")
+                        continue
+                    }
+
+                    if (meta.status.lowercase() in BAD_STATUSES) {
+                        dataStore.markIgnored(id)
+                        handled.add(id)
+                        dataStore.appendLog("Skipped, not cached (#" + id + ")")
+                        continue
+                    }
+
+                    val page = toshoApi.fetchPage(meta.postUrl) ?: continue
+
+                    when (page) {
+                        is PageResult.NotCached -> {
+                            dataStore.markIgnored(id)
+                            handled.add(id)
+                            dataStore.appendLog("Skipped, not cached (#" + id + ")")
+                        }
+
+                        is PageResult.NotReady -> {
+                            if (firstSeen == null) dataStore.addPending(id)
+                        }
+
+                        is PageResult.Links -> {
+                            val urls = page.links.map { it.url }
+                            if (urls.all { postedLinks.contains(it) }) {
+                                dataStore.markIgnored(id)
+                                handled.add(id)
+                                dataStore.appendLog("Skipped duplicate link (#" + id + ")")
+                                continue
+                            }
+
+                            val items = page.links.mapIndexed { index, link ->
+                                val fileName = page.files.firstOrNull { it.url == link.url }?.name
+                                val name = if (!fileName.isNullOrBlank()) {
+                                    fileName
+                                } else if (link.label.isNotBlank()) {
+                                    link.label
+                                } else if (page.links.size == 1) {
+                                    meta.title
+                                } else {
+                                    "File " + (index + 1)
+                                }
+                                GoFileItem(fileName = name, url = link.url)
+                            }
+
+                            val release = ToshoRelease(
+                                id = id,
+                                title = meta.title,
+                                uploader = meta.uploader,
+                                postUrl = meta.postUrl,
+                                gofileLinks = items,
+                                nyaaUrl = meta.nyaaUrl,
+                                size = meta.size
+                            )
+
+                            val ok = telegramApi.sendRelease(token, chatId, release)
+                            if (ok) {
+                                // Save immediately, before anything else can fail.
+                                dataStore.markPosted(id, urls)
+                                handled.add(id)
+                                postedLinks.addAll(urls)
+                                sentCount++
+                                dataStore.appendLog("Posted: " + meta.title.take(42))
+                                delay(1100)
+                            } else {
+                                dataStore.appendLog("Telegram rejected the message. Check token / chat ID.")
+                                break
+                            }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    dataStore.appendLog("Error on #" + id + ": " + (e.localizedMessage ?: "Network issue"))
+                }
+                delay(350)
+            }
+
+            if (sentCount == 0) {
+                val waiting = dataStore.getPendingEntries().size
+                dataStore.appendLog("Scan complete. " + waiting + " releases waiting for GoFile.")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            dataStore.appendLog("Error: " + (e.localizedMessage ?: "Network issue"))
+        }
+
+        return Result.success()
+    }
+
+    private fun createForegroundInfo(): ForegroundInfo {
+        val channelId = "tosho_scanner_channel"
+        val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = NotificationChannel(
+            channelId,
+            "Tosho Drops Scanner",
+            NotificationManager.IMPORTANCE_LOW
+        )
+        manager.createNotificationChannel(channel)
+
+        val notification = NotificationCompat.Builder(applicationContext, channelId)
+            .setContentTitle("Tosho Drops is active")
+            .setContentText("Scanning AnimeTosho for GoFile DDLs...")
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setOngoing(true)
+            .build()
+
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(1001, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            ForegroundInfo(1001, notification)
+        }
+    }
+
+    companion object {
+        private const val CHAIN_NAME = "ToshoScanChain"
+        private const val OLD_PERIODIC_NAME = "ToshoPeriodicScan"
+        private const val SCAN_NOW_NAME = "ToshoScanNow"
+        private const val KEY_MANUAL = "manual"
+
+        /** Gives up on a release whose GoFile link never appeared after this long. */
+        private const val PENDING_TTL_MS = 12L * 60L * 60L * 1000L
+        private const val MAX_PER_SCAN = 200
+        private val BAD_STATUSES = setOf("skipped", "failed", "broken")
+
+        /** Shared by every worker in this app, so scans never overlap. */
+        private val scanMutex = Mutex()
+
+        private val networkOnly = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+
+        /** Bot switched on: plan the repeating checks and run one now. */
+        suspend fun schedule(context: Context, dataStore: DataStoreManager) {
+            WorkManager.getInstance(context).cancelUniqueWork(OLD_PERIODIC_NAME)
+            enqueueChain(context, dataStore, ExistingWorkPolicy.REPLACE)
+            runImmediateScan(context, manual = false)
+        }
+
+        /** Interval or posting hours changed (or a scan just finished): restart the countdown. */
+        suspend fun scheduleNext(context: Context, dataStore: DataStoreManager) {
+            enqueueChain(context, dataStore, ExistingWorkPolicy.REPLACE)
+        }
+
+        /** App opened: make sure a check is planned if the bot is on, without resetting it. */
+        suspend fun ensureScheduled(context: Context, dataStore: DataStoreManager) {
+            if (!dataStore.isRunningFlow.first()) return
+            WorkManager.getInstance(context).cancelUniqueWork(OLD_PERIODIC_NAME)
+            enqueueChain(context, dataStore, ExistingWorkPolicy.KEEP)
+        }
+
+        private suspend fun enqueueChain(
+            context: Context,
+            dataStore: DataStoreManager,
+            policy: ExistingWorkPolicy
+        ) {
+            val hours = dataStore.scanIntervalHoursFlow.first()
+            val window = dataStore.postWindowFlow.first()
+            val delayMs = ScanSchedule.nextDelayMs(System.currentTimeMillis(), hours, window)
+            val request = OneTimeWorkRequestBuilder<ToshoScanWorker>()
+                .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
+                .setConstraints(networkOnly)
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(CHAIN_NAME, policy, request)
+        }
+
+        /** "Scan Now" (manual = true) ignores the posting hours. */
+        fun runImmediateScan(context: Context, manual: Boolean = true) {
+            val oneTime = OneTimeWorkRequestBuilder<ToshoScanWorker>()
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .setInputData(workDataOf(KEY_MANUAL to manual))
+                .build()
+            // KEEP: tapping "Scan Now" repeatedly will not stack up extra scans.
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                SCAN_NOW_NAME,
+                ExistingWorkPolicy.KEEP,
+                oneTime
+            )
+        }
+
+        fun cancel(context: Context) {
+            val wm = WorkManager.getInstance(context)
+            wm.cancelUniqueWork(CHAIN_NAME)
+            wm.cancelUniqueWork(OLD_PERIODIC_NAME)
+            wm.cancelUniqueWork(SCAN_NOW_NAME)
+        }
+    }
+}

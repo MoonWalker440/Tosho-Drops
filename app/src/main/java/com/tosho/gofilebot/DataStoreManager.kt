@@ -1,0 +1,209 @@
+package com.tosho.gofilebot
+
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val Context.dataStore by preferencesDataStore(name = "tosho_bot_prefs")
+
+class DataStoreManager(private val context: Context) {
+    companion object {
+        val BOT_TOKEN = stringPreferencesKey("bot_token")
+        val CHAT_ID = stringPreferencesKey("chat_id")
+        val BOT_RUNNING = booleanPreferencesKey("bot_running")
+        val BLOCKED_UPLOADERS = stringSetPreferencesKey("blocked_uploaders")
+
+        /** Releases already sent to Telegram. */
+        val POSTED_IDS = stringSetPreferencesKey("posted_ids")
+
+        /** Releases we decided never to post (blocked uploader, not cached, expired ...). */
+        val IGNORED_IDS = stringSetPreferencesKey("ignored_ids")
+
+        /** Releases waiting for their GoFile link. Entries look like "id@firstSeenMillis". */
+        val PENDING_IDS = stringSetPreferencesKey("pending_ids")
+
+        /** GoFile links already sent. Entries look like "millis|url". */
+        val POSTED_LINKS = stringSetPreferencesKey("posted_links")
+
+        val LOG_HISTORY = stringPreferencesKey("log_history")
+
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val DEFAULT_HOME = stringPreferencesKey("default_home")
+        val DOWNLOADS = stringPreferencesKey("downloads")
+
+        val SCAN_INTERVAL_HOURS = intPreferencesKey("scan_interval_hours")
+        val WINDOW_ENABLED = booleanPreferencesKey("post_window_enabled")
+        val WINDOW_START = intPreferencesKey("post_window_start")
+        val WINDOW_END = intPreferencesKey("post_window_end")
+
+        private const val MAX_POSTED = 800
+        private const val MAX_IGNORED = 1500
+        private const val MAX_PENDING = 300
+        private const val MAX_LINKS = 3000
+    }
+
+    val botTokenFlow: Flow<String> = context.dataStore.data.map { it[BOT_TOKEN] ?: "" }
+    val chatIdFlow: Flow<String> = context.dataStore.data.map { it[CHAT_ID] ?: "" }
+    val isRunningFlow: Flow<Boolean> = context.dataStore.data.map { it[BOT_RUNNING] ?: false }
+    val blockedUploadersFlow: Flow<Set<String>> = context.dataStore.data.map { it[BLOCKED_UPLOADERS] ?: emptySet() }
+    val pendingIdsFlow: Flow<Set<String>> = context.dataStore.data.map { it[PENDING_IDS] ?: emptySet() }
+    val postedIdsFlow: Flow<Set<String>> = context.dataStore.data.map { it[POSTED_IDS] ?: emptySet() }
+    val logsFlow: Flow<List<String>> = context.dataStore.data.map {
+        (it[LOG_HISTORY] ?: "").split("\n").filter { line -> line.isNotBlank() }
+    }
+
+    val themeModeFlow: Flow<String> = context.dataStore.data.map { it[THEME_MODE] ?: "amoled" }
+    val defaultHomeFlow: Flow<String> = context.dataStore.data.map { it[DEFAULT_HOME] ?: "bot" }
+
+    suspend fun setThemeMode(key: String) { context.dataStore.edit { it[THEME_MODE] = key } }
+    suspend fun setDefaultHome(key: String) { context.dataStore.edit { it[DEFAULT_HOME] = key } }
+
+    /** How often the bot checks the site, in hours (1, 2, 3, 6, 12 or 24). */
+    val scanIntervalHoursFlow: Flow<Int> =
+        context.dataStore.data.map { it[SCAN_INTERVAL_HOURS] ?: ScanSchedule.DEFAULT_HOURS }
+
+    /** Optional daily hours during which the bot is allowed to post. */
+    val postWindowFlow: Flow<PostWindow> = context.dataStore.data.map {
+        PostWindow(
+            enabled = it[WINDOW_ENABLED] ?: false,
+            startMin = it[WINDOW_START] ?: (8 * 60),
+            endMin = it[WINDOW_END] ?: (23 * 60)
+        )
+    }
+
+    suspend fun setScanIntervalHours(hours: Int) { context.dataStore.edit { it[SCAN_INTERVAL_HOURS] = hours } }
+    suspend fun setWindowEnabled(on: Boolean) { context.dataStore.edit { it[WINDOW_ENABLED] = on } }
+    suspend fun setWindowStart(minutes: Int) { context.dataStore.edit { it[WINDOW_START] = minutes } }
+    suspend fun setWindowEnd(minutes: Int) { context.dataStore.edit { it[WINDOW_END] = minutes } }
+
+    suspend fun loadDownloads(): List<String> =
+        (context.dataStore.data.first()[DOWNLOADS] ?: "").split("\n").filter { it.isNotBlank() }
+
+    suspend fun saveDownloads(entries: List<String>) {
+        context.dataStore.edit { it[DOWNLOADS] = entries.joinToString("\n") }
+    }
+
+    suspend fun saveCredentials(token: String, chatId: String) {
+        context.dataStore.edit {
+            it[BOT_TOKEN] = token.trim()
+            it[CHAT_ID] = chatId.trim()
+        }
+    }
+
+    suspend fun setBotRunning(running: Boolean) {
+        context.dataStore.edit { it[BOT_RUNNING] = running }
+    }
+
+    suspend fun addBlockedUploader(name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[BLOCKED_UPLOADERS]?.toMutableSet() ?: mutableSetOf()
+            current.add(clean)
+            prefs[BLOCKED_UPLOADERS] = current
+        }
+        appendLog("Blocked uploader: " + clean)
+    }
+
+    suspend fun removeBlockedUploader(name: String) {
+        val clean = name.trim()
+        context.dataStore.edit { prefs ->
+            val current = prefs[BLOCKED_UPLOADERS]?.toMutableSet() ?: mutableSetOf()
+            val match = current.firstOrNull { it.equals(clean, ignoreCase = true) }
+            if (match != null) {
+                current.remove(match)
+                prefs[BLOCKED_UPLOADERS] = current
+            }
+        }
+        appendLog("Removed uploader from blocklist: " + clean)
+    }
+
+    suspend fun getBlockedUploaders(): Set<String> = blockedUploadersFlow.first()
+    suspend fun getPostedIds(): Set<String> = postedIdsFlow.first()
+    suspend fun getIgnoredIds(): Set<String> = context.dataStore.data.first()[IGNORED_IDS] ?: emptySet()
+
+    /** Pending releases as id -> time first seen (millis). */
+    suspend fun getPendingEntries(): Map<String, Long> {
+        val now = System.currentTimeMillis()
+        val result = LinkedHashMap<String, Long>()
+        for (entry in pendingIdsFlow.first()) {
+            val id = entry.substringBefore('@')
+            if (id.isBlank()) continue
+            result[id] = entry.substringAfter('@', "").toLongOrNull() ?: now
+        }
+        return result
+    }
+
+    /** URLs of GoFile links that were already sent to Telegram. */
+    suspend fun getPostedLinkUrls(): Set<String> {
+        val stored = context.dataStore.data.first()[POSTED_LINKS] ?: emptySet()
+        return stored.map { it.substringAfter('|') }.toSet()
+    }
+
+    suspend fun addPending(id: String) {
+        val now = System.currentTimeMillis()
+        context.dataStore.edit { prefs ->
+            val current = prefs[PENDING_IDS] ?: emptySet()
+            if (current.none { it.substringBefore('@') == id }) {
+                prefs[PENDING_IDS] = trimByNewestId(current + (id + "@" + now), MAX_PENDING) { it.substringBefore('@') }
+            }
+        }
+    }
+
+    /** Saves a successful post right away, so a later crash can never cause a repost. */
+    suspend fun markPosted(id: String, urls: List<String>) {
+        val now = System.currentTimeMillis()
+        context.dataStore.edit { prefs ->
+            prefs[POSTED_IDS] = trimByNewestId((prefs[POSTED_IDS] ?: emptySet()) + id, MAX_POSTED) { it }
+            prefs[PENDING_IDS] = (prefs[PENDING_IDS] ?: emptySet())
+                .filterNot { it.substringBefore('@') == id }.toSet()
+
+            val links = (prefs[POSTED_LINKS] ?: emptySet()).toMutableSet()
+            urls.forEach { links.add(now.toString() + "|" + it) }
+            prefs[POSTED_LINKS] = if (links.size <= MAX_LINKS) {
+                links
+            } else {
+                links.sortedByDescending { it.substringBefore('|').toLongOrNull() ?: 0L }.take(MAX_LINKS).toSet()
+            }
+        }
+    }
+
+    /** Marks a release as handled without posting it. */
+    suspend fun markIgnored(id: String) {
+        context.dataStore.edit { prefs ->
+            prefs[IGNORED_IDS] = trimByNewestId((prefs[IGNORED_IDS] ?: emptySet()) + id, MAX_IGNORED) { it }
+            prefs[PENDING_IDS] = (prefs[PENDING_IDS] ?: emptySet())
+                .filterNot { it.substringBefore('@') == id }.toSet()
+        }
+    }
+
+    /** Keeps the entries with the highest (newest) numeric id. */
+    private fun trimByNewestId(set: Set<String>, max: Int, idOf: (String) -> String): Set<String> {
+        if (set.size <= max) return set
+        return set.sortedByDescending { idOf(it).toLongOrNull() ?: 0L }.take(max).toSet()
+    }
+
+    suspend fun appendLog(message: String) {
+        val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+        val entry = "[" + time + "] " + message
+        context.dataStore.edit { prefs ->
+            val existing = (prefs[LOG_HISTORY] ?: "").split("\n").filter { it.isNotBlank() }
+            val updated = (listOf(entry) + existing).take(40)
+            prefs[LOG_HISTORY] = updated.joinToString("\n")
+        }
+    }
+
+    suspend fun clearLogs() {
+        context.dataStore.edit { it[LOG_HISTORY] = "" }
+    }
+}
