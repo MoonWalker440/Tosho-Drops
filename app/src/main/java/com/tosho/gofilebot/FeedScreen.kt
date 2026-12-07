@@ -1,28 +1,28 @@
 package com.tosho.gofilebot
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,86 +32,57 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Replay
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.State
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.key
-import androidx.compose.runtime.saveable.rememberSaveable
-import kotlinx.coroutines.delay
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import android.widget.Toast
-import java.io.File
+import kotlinx.coroutines.delay
 
-// Column widths of the table (they add up to 1.0)
-private const val W_TITLE = 0.34f
-private const val W_MDL = 0.13f
-private const val W_DDL = 0.12f
-private const val W_DOWNLOAD = 0.27f
-private const val W_WATCH = 0.14f
-
-private val OnLimeText = Color(0xFF0B0F00)
-private val OnDarkText = Color(0xFFECECEE)
-
-@Immutable
-internal data class RowColors(val bg: Color, val fg: Color, val btnBg: Color, val btnFg: Color)
-
-/** Yellow box, then dark box, then yellow ... */
-@Composable
-internal fun rowColors(even: Boolean): RowColors {
-    val dark = MaterialTheme.colorScheme.surfaceVariant
-    return remember(even, dark) {
-        if (even) RowColors(Lime, OnLimeText, Color.Black, Lime)
-        else RowColors(dark, OnDarkText, Lime, Color.Black)
-    }
-}
-
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FeedScreen(controller: FeedController, onPlay: (String) -> Unit) {
     val uriHandler = LocalUriHandler.current
     // These are passed down as State objects and only read inside each row, so a download
-    // progress tick redraws just that row instead of the whole list (this is what keeps
-    // scrolling smooth while something is downloading).
+    // progress tick redraws just that row instead of the whole list.
     val activeState = DownloadCenter.active.collectAsState()
     val videosState = DownloadCenter.videos.collectAsState()
     var renameFiles by remember { mutableStateOf<List<DownloadedVideo>?>(null) }
@@ -136,18 +107,22 @@ fun FeedScreen(controller: FeedController, onPlay: (String) -> Unit) {
             .fillMaxSize()
             .padding(horizontal = 12.dp)
     ) {
-        if (controller.searchOpen) {
-            SearchBar(controller)
-            Spacer(Modifier.height(8.dp))
+        AnimatedVisibility(
+            visible = controller.searchOpen,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Column {
+                SearchBar(controller)
+                Spacer(Modifier.height(8.dp))
+            }
         }
-        TableHeader()
-        Spacer(Modifier.height(8.dp))
 
         LazyColumn(
             state = controller.listState,
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(bottom = 24.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)
         ) {
             itemsIndexed(
                 visible,
@@ -163,7 +138,9 @@ fun FeedScreen(controller: FeedController, onPlay: (String) -> Unit) {
                     videosState = videosState,
                     onOpen = onOpen,
                     onPlay = onPlay,
-                    onRename = onRename
+                    onRename = onRename,
+                    // Rows glide to their new place when a search filters the list.
+                    modifier = Modifier.animateItemPlacement()
                 )
             }
             item(contentType = "footer") {
@@ -202,36 +179,13 @@ fun FeedScreen(controller: FeedController, onPlay: (String) -> Unit) {
     }
 }
 
-@Composable
-private fun TableHeader() {
-    val c = MaterialTheme.colorScheme.primary
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 4.dp)
-    ) {
-        HeaderCell("Title", W_TITLE, TextAlign.Start, c)
-        HeaderCell("MAL", W_MDL, TextAlign.Center, c)
-        HeaderCell("DDL", W_DDL, TextAlign.Center, c)
-        HeaderCell("Download", W_DOWNLOAD, TextAlign.Center, c)
-        HeaderCell("Watch", W_WATCH, TextAlign.Center, c)
-    }
-}
-
-@Composable
-private fun RowScope.HeaderCell(text: String, weight: Float, align: TextAlign, color: Color) {
-    Text(
-        text = text.uppercase(),
-        modifier = Modifier.weight(weight),
-        textAlign = align,
-        color = color,
-        fontSize = 10.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 1.sp
-    )
-}
-
-/** One release: the normal table row, or (for multi-file releases) a row that expands. */
+/**
+ * One release card:
+ *   title (full width)
+ *   #uploader #1080p #x265 · 1.18 GB
+ *   [Tosho] [Nyaa] [MAL] [Gofile]          (download) (play)
+ * Multi-file releases get a "N files" toggle that unfolds one row per file.
+ */
 @Composable
 private fun FeedCard(
     item: FeedItem,
@@ -242,11 +196,12 @@ private fun FeedCard(
     videosState: State<List<DownloadedVideo>>,
     onOpen: (String) -> Unit,
     onPlay: (String) -> Unit,
-    onRename: (List<DownloadedVideo>) -> Unit
+    onRename: (List<DownloadedVideo>) -> Unit,
+    modifier: Modifier
 ) {
     val colors = rowColors(even)
     val info = controller.info(item)
-    val onTag = remember(controller) { { tag: String -> controller.toggleTag(tag) } }
+    val firstTime = remember(item.id) { controller.firstShow(item.id) }
     var expanded by rememberSaveable(item.id) { mutableStateOf(false) }
 
     // Wait a moment before touching the network, so rows that are flung past cost nothing.
@@ -265,49 +220,86 @@ private fun FeedCard(
     }
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .background(colors.bg, RoundedCornerShape(18.dp))
+            .appear(firstTime)
+            .background(colors.bg, CardShape)
+            .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 12.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TitleCell(Modifier.weight(W_TITLE), item, info, colors, onOpen, onTag)
-            MalMdlCell(Modifier.weight(W_MDL), info, colors, onOpen)
+        Text(
+            item.title,
+            color = colors.fg,
+            fontSize = 14.sp,
+            lineHeight = 19.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(end = 4.dp)
+        )
+        Spacer(Modifier.height(8.dp))
+        TagRow(item, info, colors) { tag -> controller.toggleTag(tag) }
+        Spacer(Modifier.height(12.dp))
 
-            if (lookup is GofileLookup.Multi) {
-                // Several files: the DDL / Download / Watch cells become one "Click to expand" cell.
-                ExpandCell(
-                    modifier = Modifier.weight(W_DDL + W_DOWNLOAD + W_WATCH),
-                    count = lookup.files.size,
-                    expanded = expanded,
-                    colors = colors,
-                    onClick = { expanded = !expanded }
-                )
-            } else {
-                GofileCell(Modifier.weight(W_DDL), lookup, colors, onOpen) { controller.ensureLookup(item) }
-                DownloadCell(
-                    modifier = Modifier.weight(W_DOWNLOAD),
-                    urls = (lookup as? GofileLookup.Ready)?.urls,
-                    dl = dl,
-                    downloaded = mine,
-                    colors = colors,
-                    onDownload = { urls -> DownloadCenter.start(item.id, item.title, urls) },
-                    onRename = { onRename(mine) }
-                )
-                WatchCell(Modifier.weight(W_WATCH), mine, colors) { onPlay(mine.first().path) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            LinkRow(Modifier.weight(1f), item, info, lookup, colors, onOpen)
+            Spacer(Modifier.width(8.dp))
+            AnimatedContent(
+                targetState = lookup,
+                transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(120)) },
+                // Waiting and Ready share a slot: the download button animates that change itself.
+                contentKey = {
+                    when (it) {
+                        is GofileLookup.Multi -> 1
+                        is GofileLookup.None -> 2
+                        is GofileLookup.Error -> 3
+                        else -> 0
+                    }
+                },
+                contentAlignment = Alignment.CenterEnd,
+                label = "lookup"
+            ) { l ->
+                when (l) {
+                    is GofileLookup.Multi -> FilesToggle(l.files.size, expanded, colors) { expanded = !expanded }
+                    is GofileLookup.None -> Text(
+                        "No DDL",
+                        color = colors.fg.copy(alpha = 0.55f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(end = 6.dp)
+                    )
+                    is GofileLookup.Error -> RoundButton(
+                        Icons.Rounded.Refresh,
+                        "Retry",
+                        Color.Transparent,
+                        colors.fg,
+                        border = colors.fg.copy(alpha = 0.5f)
+                    ) { controller.ensureLookup(item) }
+                    else -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        DownloadButton(
+                            urls = (l as? GofileLookup.Ready)?.urls,
+                            dl = dl,
+                            downloaded = mine,
+                            colors = colors,
+                            onDownload = { urls -> DownloadCenter.start(item.id, item.title, urls) },
+                            onRename = { onRename(mine) }
+                        )
+                        PlayButton(mine.isNotEmpty(), colors) { onPlay(mine.first().path) }
+                    }
+                }
             }
         }
 
-        if (lookup is GofileLookup.Multi && expanded) {
+        val multi = lookup as? GofileLookup.Multi
+        AnimatedVisibility(
+            visible = multi != null && expanded,
+            enter = expandVertically(spring(dampingRatio = 0.8f, stiffness = 400f)) + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
             Column(
-                modifier = Modifier.padding(start = 6.dp, end = 6.dp, bottom = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier.padding(top = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                lookup.files.forEach { file ->
+                multi?.files?.forEach { file ->
                     key(file.id) {
                         SubRow(file, even, controller, activeState, videosState, onOpen, onPlay, onRename)
                     }
@@ -317,7 +309,138 @@ private fun FeedCard(
     }
 }
 
-/** One file of an expanded multi-file release: Title -> DDL -> Download -> Watch. */
+/** #uploader (filled, tap to search) #1080p #x265 · size. Long-press any tag to copy them all. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TagRow(item: FeedItem, info: TitleInfo, colors: RowColors, onTag: (String) -> Unit) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val copyTags = {
+        clipboard.setText(AnnotatedString(info.tagLine))
+        Toast.makeText(context, "Copied: " + info.tagLine, Toast.LENGTH_SHORT).show()
+    }
+    val sizeText = remember(item.size) { TitleParser.formatSize(item.size) }
+
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        info.tags.forEach { tag ->
+            if (tag.kind == TagKind.UPLOADER) {
+                Text(
+                    tag.text,
+                    color = colors.btnFg,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .tap(onLongClick = copyTags, onClick = { onTag(tag.text) })
+                        .background(colors.btnBg, RoundedCornerShape(50))
+                        .padding(horizontal = 9.dp, vertical = 3.dp)
+                )
+            } else {
+                Text(
+                    tag.text,
+                    color = colors.fg.copy(alpha = 0.8f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .tap(onLongClick = copyTags, onClick = { onTag(tag.text) })
+                        .background(colors.fg.copy(alpha = 0.08f), RoundedCornerShape(50))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+        }
+        if (sizeText.isNotEmpty()) {
+            Text(
+                sizeText,
+                color = colors.fg,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Black,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp)
+            )
+        }
+    }
+}
+
+/** Tosho · Nyaa · MAL, plus Gofile which slides in once the direct link is found. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LinkRow(
+    modifier: Modifier,
+    item: FeedItem,
+    info: TitleInfo,
+    lookup: GofileLookup?,
+    colors: RowColors,
+    onOpen: (String) -> Unit
+) {
+    val nyaaLink = item.nyaaUrl ?: TitleParser.nyaaSearch(item.title)
+    val ready = lookup as? GofileLookup.Ready
+    FlowRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        LinkChip("Tosho", colors) { onOpen(item.toshoUrl) }
+        LinkChip("Nyaa", colors) { onOpen(nyaaLink) }
+        LinkChip("MAL", colors) { onOpen(info.malUrl) }
+        AnimatedVisibility(
+            visible = ready != null,
+            enter = expandHorizontally() + fadeIn() + scaleIn(initialScale = 0.6f),
+            exit = fadeOut()
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .tap { ready?.let { onOpen(it.urls.first()) } }
+                    .background(colors.btnBg, RoundedCornerShape(50))
+                    .padding(horizontal = 9.dp, vertical = 5.dp)
+            ) {
+                Icon(Icons.Rounded.Link, contentDescription = null, tint = colors.btnFg, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    if (ready != null && ready.urls.size > 1) "Gofile ×" + ready.urls.size else "Gofile",
+                    color = colors.btnFg,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilesToggle(count: Int, expanded: Boolean, colors: RowColors, onClick: () -> Unit) {
+    val turn by animateFloatAsState(if (expanded) 180f else 0f, spring(dampingRatio = 0.6f), label = "chevron")
+    Row(
+        modifier = Modifier
+            .tap(onClick = onClick)
+            .background(colors.btnBg, RoundedCornerShape(50))
+            .padding(start = 14.dp, end = 10.dp, top = 11.dp, bottom = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            count.toString() + " files",
+            color = colors.btnFg,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
+        )
+        Spacer(Modifier.width(4.dp))
+        Icon(
+            Icons.Rounded.ExpandMore,
+            contentDescription = if (expanded) "Hide files" else "Show files",
+            tint = colors.btnFg,
+            modifier = Modifier
+                .size(18.dp)
+                .graphicsLayer { rotationZ = turn }
+        )
+    }
+}
+
+/** One file of an expanded multi-file release, in the opposite colour of its card. */
 @Composable
 private fun SubRow(
     file: MultiFile,
@@ -329,7 +452,6 @@ private fun SubRow(
     onPlay: (String) -> Unit,
     onRename: (List<DownloadedVideo>) -> Unit
 ) {
-    // Opposite colour of the box around it: dark on yellow, yellow on dark.
     val colors = rowColors(!parentEven)
     val name = controller.fileNames[file.id] ?: file.name
     val dl by remember(file.id) { derivedStateOf { activeState.value[file.id] } }
@@ -342,25 +464,32 @@ private fun SubRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(colors.bg, RoundedCornerShape(14.dp))
-            .padding(horizontal = 4.dp, vertical = 10.dp),
+            .background(colors.bg, RoundedCornerShape(16.dp))
+            .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             name,
             modifier = Modifier
-                .weight(W_TITLE + W_MDL)
-                .padding(end = 6.dp),
+                .weight(1f)
+                .padding(end = 8.dp),
             color = colors.fg,
-            fontSize = 11.sp,
-            lineHeight = 14.sp,
+            fontSize = 12.sp,
+            lineHeight = 15.sp,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 4,
+            maxLines = 3,
             overflow = TextOverflow.Ellipsis
         )
-        LinkCell(Modifier.weight(W_DDL), file.url, colors, onOpen)
-        DownloadCell(
-            modifier = Modifier.weight(W_DOWNLOAD),
+        RoundButton(
+            Icons.Rounded.Link,
+            "Gofile link",
+            Color.Transparent,
+            colors.fg,
+            border = colors.fg.copy(alpha = 0.4f),
+            size = 38.dp
+        ) { onOpen(file.url) }
+        Spacer(Modifier.width(8.dp))
+        DownloadButton(
             urls = listOf(file.url),
             dl = dl,
             downloaded = mine,
@@ -368,394 +497,8 @@ private fun SubRow(
             onDownload = { urls -> DownloadCenter.start(file.id, name, urls) },
             onRename = { onRename(mine) }
         )
-        WatchCell(Modifier.weight(W_WATCH), mine, colors) { onPlay(mine.first().path) }
+        PlayButton(mine.isNotEmpty(), colors) { onPlay(mine.first().path) }
     }
-}
-
-@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
-@Composable
-private fun TitleCell(
-    modifier: Modifier,
-    item: FeedItem,
-    info: TitleInfo,
-    colors: RowColors,
-    onOpen: (String) -> Unit,
-    onTag: (String) -> Unit
-) {
-    val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
-    val nyaaLink = item.nyaaUrl ?: TitleParser.nyaaSearch(item.title)
-    val copyTags = {
-        clipboard.setText(AnnotatedString(info.tagLine))
-        Toast.makeText(context, "Copied: " + info.tagLine, Toast.LENGTH_SHORT).show()
-    }
-
-    Column(modifier = modifier.padding(end = 6.dp)) {
-        Text(
-            item.title,
-            color = colors.fg,
-            fontSize = 12.sp,
-            lineHeight = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 4,
-            overflow = TextOverflow.Ellipsis
-        )
-        if (info.tags.isNotEmpty()) {
-            Spacer(Modifier.height(6.dp))
-            // Tap a tag to search it. Long-press to copy the whole line, e.g. "#SubsNoJutsu #1080p #x265"
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                info.tags.forEach { tag ->
-                    if (tag.kind == TagKind.UPLOADER) {
-                        Text(
-                            tag.text,
-                            color = colors.btnFg,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(colors.btnBg)
-                                .tap(onLongClick = { copyTags() }, onClick = { onTag(tag.text) })
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    } else {
-                        Text(
-                            tag.text,
-                            color = colors.fg,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .tap(onLongClick = { copyTags() }, onClick = { onTag(tag.text) })
-                                .padding(vertical = 2.dp)
-                        )
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(7.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            LinkChip("Tosho", colors.fg) { onOpen(item.toshoUrl) }
-            Text(
-                "Nyaa",
-                color = colors.btnFg,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(colors.btnBg)
-                    .tap { onOpen(nyaaLink) }
-                    .padding(horizontal = 10.dp, vertical = 3.dp)
-            )
-            val sizeText = remember(item.size) { TitleParser.formatSize(item.size) }
-            if (sizeText.isNotEmpty()) {
-                Text(
-                    sizeText,
-                    color = colors.fg,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .border(1.dp, colors.fg.copy(alpha = 0.55f), RoundedCornerShape(50))
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun MalMdlCell(modifier: Modifier, info: TitleInfo, colors: RowColors, onOpen: (String) -> Unit) {
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Text(
-            "MAL",
-            color = colors.btnFg,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(colors.btnBg)
-                .tap { onOpen(info.malUrl) }
-                .padding(horizontal = 9.dp, vertical = 5.dp)
-        )
-    }
-}
-
-/** DDL cell of a normal release (loading / link / none / retry). */
-@Composable
-private fun GofileCell(
-    modifier: Modifier,
-    lookup: GofileLookup?,
-    colors: RowColors,
-    onOpen: (String) -> Unit,
-    onRetry: () -> Unit
-) {
-    Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        when (lookup) {
-            is GofileLookup.Ready -> Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .tap { onOpen(lookup.urls.first()) }
-                    .padding(4.dp)
-            ) {
-                Icon(Icons.Rounded.Link, contentDescription = "Gofile link", tint = colors.fg, modifier = Modifier.size(20.dp))
-                Text(
-                    if (lookup.urls.size > 1) "Gofile x" + lookup.urls.size else "Gofile",
-                    color = colors.fg,
-                    fontSize = 9.sp,
-                    maxLines = 1
-                )
-            }
-            is GofileLookup.None -> Text("—", color = colors.fg.copy(alpha = 0.6f), fontSize = 16.sp)
-            is GofileLookup.Error -> Icon(
-                Icons.Rounded.Refresh,
-                contentDescription = "Retry",
-                tint = colors.fg,
-                modifier = Modifier
-                    .size(22.dp)
-                    .tap { onRetry() }
-            )
-            // A static dots label instead of a spinner: spinners animate every frame and
-            // many of them on screen at once make scrolling stutter.
-            else -> Text("···", color = colors.fg.copy(alpha = 0.6f), fontSize = 16.sp)
-        }
-    }
-}
-
-/** DDL cell of one file inside an expanded multi-file release. */
-@Composable
-private fun LinkCell(modifier: Modifier, url: String, colors: RowColors, onOpen: (String) -> Unit) {
-    Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
-                .tap { onOpen(url) }
-                .padding(4.dp)
-        ) {
-            Icon(Icons.Rounded.Link, contentDescription = "Gofile link", tint = colors.fg, modifier = Modifier.size(20.dp))
-            Text("Gofile", color = colors.fg, fontSize = 9.sp, maxLines = 1)
-        }
-    }
-}
-
-@Composable
-private fun ExpandCell(
-    modifier: Modifier,
-    count: Int,
-    expanded: Boolean,
-    colors: RowColors,
-    onClick: () -> Unit
-) {
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(colors.btnBg)
-                .tap(onClick = onClick)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                if (expanded) "Hide files" else "Click to expand",
-                color = colors.btnFg,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1
-            )
-            Spacer(Modifier.width(4.dp))
-            Icon(
-                if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                contentDescription = null,
-                tint = colors.btnFg,
-                modifier = Modifier.size(16.dp)
-            )
-        }
-        Text(count.toString() + " files", color = colors.fg, fontSize = 10.sp)
-    }
-}
-
-/** Download button -> progress -> "Downloaded" + Rename. [urls] is null until the link is known. */
-@Composable
-internal fun DownloadCell(
-    modifier: Modifier,
-    urls: List<String>?,
-    dl: DlState?,
-    downloaded: List<DownloadedVideo>,
-    colors: RowColors,
-    onDownload: (List<String>) -> Unit,
-    onRename: () -> Unit
-) {
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        when {
-            dl is DlState.Resolving -> {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = colors.fg)
-                Text("Preparing…", color = colors.fg, fontSize = 10.sp)
-            }
-            dl is DlState.Running -> {
-                val label = if (dl.parts > 1) {
-                    (dl.progress * 100).toInt().toString() + "%  (" + dl.part + "/" + dl.parts + ")"
-                } else {
-                    (dl.progress * 100).toInt().toString() + "%"
-                }
-                Text(label, color = colors.fg, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                LinearProgressIndicator(
-                    progress = { dl.progress },
-                    modifier = Modifier
-                        .fillMaxWidth(0.85f)
-                        .height(5.dp)
-                        .clip(CircleShape),
-                    color = colors.btnBg,
-                    trackColor = colors.fg.copy(alpha = 0.2f)
-                )
-            }
-            dl is DlState.Failed -> {
-                Pill("Retry", Icons.Rounded.Replay, colors.btnBg, colors.btnFg) {
-                    urls?.let(onDownload)
-                }
-                Text(dl.message, color = colors.fg, fontSize = 9.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-            }
-            downloaded.isNotEmpty() -> {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = colors.fg, modifier = Modifier.size(13.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text("Downloaded", color = colors.fg, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                }
-                Pill("Rename", Icons.Rounded.Edit, colors.btnBg, colors.btnFg, onClick = onRename)
-            }
-            urls != null -> Pill("Download", Icons.Rounded.Download, colors.btnBg, colors.btnFg) {
-                onDownload(urls)
-            }
-            else -> Pill("Download", Icons.Rounded.Download, colors.btnBg, colors.btnFg, enabled = false) {}
-        }
-    }
-}
-
-@Composable
-private fun WatchCell(modifier: Modifier, downloaded: List<DownloadedVideo>, colors: RowColors, onWatch: () -> Unit) {
-    Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        val canWatch = downloaded.isNotEmpty()
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(if (canWatch) colors.btnBg else colors.btnBg.copy(alpha = 0.25f))
-                .tap(enabled = canWatch, onClick = onWatch),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                Icons.Rounded.PlayArrow,
-                contentDescription = "Watch",
-                tint = if (canWatch) colors.btnFg else colors.btnFg.copy(alpha = 0.4f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun LinkChip(text: String, color: Color, onClick: () -> Unit) {
-    Text(
-        text,
-        color = color,
-        fontSize = 10.sp,
-        fontWeight = FontWeight.Medium,
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .border(1.dp, color.copy(alpha = 0.55f), RoundedCornerShape(50))
-            .tap(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 2.dp)
-    )
-}
-
-@Composable
-private fun Pill(
-    text: String,
-    icon: ImageVector,
-    bg: Color,
-    fg: Color,
-    enabled: Boolean = true,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (enabled) bg else bg.copy(alpha = 0.25f))
-            .tap(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-    ) {
-        Icon(icon, contentDescription = null, tint = if (enabled) fg else fg.copy(alpha = 0.4f), modifier = Modifier.size(14.dp))
-        Spacer(Modifier.width(4.dp))
-        Text(
-            text,
-            color = if (enabled) fg else fg.copy(alpha = 0.4f),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-internal fun RenameDialog(files: List<DownloadedVideo>, onDismiss: () -> Unit) {
-    val names = remember { files.map { mutableStateOf(File(it.path).name) } }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        title = { Text("Rename file" + if (files.size > 1) "s" else "") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                files.forEachIndexed { i, _ ->
-                    OutlinedTextField(
-                        value = names[i].value,
-                        onValueChange = { names[i].value = it },
-                        maxLines = 4,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp)
-                    )
-                }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                var firstError: String? = null
-                files.forEachIndexed { i, f ->
-                    if (File(f.path).name != names[i].value) {
-                        val e = DownloadCenter.rename(f.path, names[i].value)
-                        if (e != null && firstError == null) firstError = e
-                    }
-                }
-                if (firstError == null) onDismiss() else error = firstError
-            }) { Text("Save", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-    )
 }
 
 @Composable
@@ -801,9 +544,8 @@ private fun SearchBar(controller: FeedController) {
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(if (on) primary else MaterialTheme.colorScheme.surfaceVariant)
                             .tap { controller.toggleTag(tag) }
+                            .background(if (on) primary else MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(50))
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }

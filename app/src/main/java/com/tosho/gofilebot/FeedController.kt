@@ -74,12 +74,18 @@ class FeedController(private val scope: CoroutineScope) {
         page = 0
         searchPages = 0
         seen.clear()
+        shown.clear()
         items.clear()
         lookups.clear()
         endReached = false
         error = null
         loadMore()
     }
+
+    private val shown = HashSet<String>()
+
+    /** True the first time a row is put on screen (it then plays its entrance animation). */
+    fun firstShow(id: String): Boolean = shown.add(id)
 
     fun openSearch() { searchOpen = true }
 

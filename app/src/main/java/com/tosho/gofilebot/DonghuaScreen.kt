@@ -1,27 +1,35 @@
 package com.tosho.gofilebot
 
+import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -36,22 +44,28 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
-private const val W_TITLE_D = 0.46f
-private const val W_STREAM_D = 0.22f
-private const val W_DOWNLOAD_D = 0.32f
+/** "Soul Land 2 Episode 182" -> show "Soul Land 2", badge "EP 182". Extra words (e.g. "PV") join the badge. */
+private data class EpisodeTitle(val show: String, val badge: String?)
 
-/**
- * Donghua: the newest episodes from animexin.dev, shown like the AnimeTosho feed.
- * Row = Title (quality) -> Stream -> Download.
- */
+private val EPISODE = Regex("""(?i)^(.*?)\s*\bEpisode\s*(\d+(?:\.\d+)?)\s*(.*)$""")
+
+private fun splitTitle(title: String): EpisodeTitle {
+    val m = EPISODE.find(title) ?: return EpisodeTitle(title, null)
+    val show = m.groupValues[1].trim(' ', '-', ':')
+    if (show.isEmpty()) return EpisodeTitle(title, null)
+    val extra = m.groupValues[3].trim()
+    return EpisodeTitle(show, "EP " + m.groupValues[2] + if (extra.isNotEmpty()) " · $extra" else "")
+}
+
+/** Donghua: the newest episodes from animexin.dev, as cards like the AnimeTosho feed. */
 @Composable
 fun DonghuaScreen(
     controller: DonghuaController,
@@ -67,65 +81,53 @@ fun DonghuaScreen(
         if (controller.items.isEmpty()) controller.loadMore()
     }
 
-    Column(
+    LazyColumn(
+        state = controller.listState,
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 12.dp)
+            .padding(horizontal = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)
     ) {
-        val c = MaterialTheme.colorScheme.primary
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)) {
-            DHeader("Title", W_TITLE_D, TextAlign.Start, c)
-            DHeader("Stream", W_STREAM_D, TextAlign.Center, c)
-            DHeader("Download", W_DOWNLOAD_D, TextAlign.Center, c)
+        itemsIndexed(
+            controller.items,
+            key = { _, ep -> ep.id },
+            contentType = { _, _ -> "episode" }
+        ) { index, ep ->
+            DonghuaCard(
+                ep = ep,
+                even = index % 2 == 0,
+                nearEnd = index >= controller.items.size - 4,
+                controller = controller,
+                activeState = activeState,
+                videosState = videosState,
+                onPlayLocal = onPlayLocal,
+                onStream = onStream,
+                onRename = onRename
+            )
         }
-        Spacer(Modifier.height(8.dp))
-
-        LazyColumn(
-            state = controller.listState,
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(bottom = 24.dp)
-        ) {
-            itemsIndexed(
-                controller.items,
-                key = { _, ep -> ep.id },
-                contentType = { _, _ -> "episode" }
-            ) { index, ep ->
-                DonghuaRow(
-                    ep = ep,
-                    even = index % 2 == 0,
-                    nearEnd = index >= controller.items.size - 4,
-                    controller = controller,
-                    activeState = activeState,
-                    videosState = videosState,
-                    onPlayLocal = onPlayLocal,
-                    onStream = onStream,
-                    onRename = onRename
-                )
-            }
-            item(contentType = "footer") {
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    when {
-                        controller.loading -> CircularProgressIndicator(
-                            modifier = Modifier.size(24.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        controller.error != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(controller.error ?: "", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
-                            TextButton(onClick = { controller.loadMore() }) {
-                                Text("Retry", color = MaterialTheme.colorScheme.primary)
-                            }
+        item(contentType = "footer") {
+            Box(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    controller.loading -> CircularProgressIndicator(
+                        modifier = Modifier.size(24.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    controller.error != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(controller.error ?: "", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+                        TextButton(onClick = { controller.loadMore() }) {
+                            Text("Retry", color = MaterialTheme.colorScheme.primary)
                         }
-                        controller.endReached -> Text(
-                            "That's everything for now",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 12.sp
-                        )
                     }
+                    controller.endReached -> Text(
+                        "That's everything for now",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
                 }
             }
         }
@@ -136,21 +138,13 @@ fun DonghuaScreen(
     }
 }
 
+/**
+ * One episode card:
+ *   Show name                      (stream) (download)
+ *   [EP 182] [1080p]
+ */
 @Composable
-private fun RowScope.DHeader(text: String, weight: Float, align: TextAlign, color: androidx.compose.ui.graphics.Color) {
-    Text(
-        text = text.uppercase(),
-        modifier = Modifier.weight(weight),
-        textAlign = align,
-        color = color,
-        fontSize = 10.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 1.sp
-    )
-}
-
-@Composable
-private fun DonghuaRow(
+private fun DonghuaCard(
     ep: DonghuaEpisode,
     even: Boolean,
     nearEnd: Boolean,
@@ -162,7 +156,10 @@ private fun DonghuaRow(
     onRename: (List<DownloadedVideo>) -> Unit
 ) {
     val colors = rowColors(even)
+    val context = LocalContext.current
     val key = "dh:" + ep.id
+    val title = remember(ep.id) { splitTitle(ep.title) }
+    val firstTime = remember(ep.id) { controller.firstShow(ep.id) }
 
     // Wait a moment before touching the network, so rows flung past during a scroll cost nothing.
     LaunchedEffect(ep.id) {
@@ -179,64 +176,96 @@ private fun DonghuaRow(
     val mine by remember(key) {
         derivedStateOf { videosState.value.filter { it.releaseId == key }.sortedBy { it.name } }
     }
-    val title = if (ready != null && ready.quality.isNotEmpty()) ep.title + " (" + ready.quality + ")" else ep.title
+    val fullTitle = if (ready != null && ready.quality.isNotEmpty()) ep.title + " (" + ready.quality + ")" else ep.title
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(colors.bg, RoundedCornerShape(18.dp))
-            .padding(horizontal = 10.dp, vertical = 12.dp),
+            .appear(firstTime)
+            .background(colors.bg, CardShape)
+            .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            title,
-            modifier = Modifier.weight(W_TITLE_D).padding(end = 6.dp),
-            color = colors.fg,
-            fontSize = 13.sp,
-            lineHeight = 16.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 4,
-            overflow = TextOverflow.Ellipsis
-        )
-
-        // ---- Stream (plays the downloaded copy when there is one)
-        Box(modifier = Modifier.weight(W_STREAM_D), contentAlignment = Alignment.Center) {
-            when {
-                ready != null || mine.isNotEmpty() -> Box(
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(
+                title.show,
+                color = colors.fg,
+                fontSize = 15.sp,
+                lineHeight = 19.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    title.badge ?: "Episode",
+                    color = colors.btnFg,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Black,
+                    maxLines = 1,
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(colors.btnBg)
-                        .tap {
-                            if (mine.isNotEmpty()) onPlayLocal(mine.first().path)
-                            else ready?.let { onStream(it.url, title) }
-                        },
-                    contentAlignment = Alignment.Center
+                        .background(colors.btnBg, RoundedCornerShape(50))
+                        .padding(horizontal = 9.dp, vertical = 3.dp)
+                )
+                AnimatedVisibility(
+                    visible = ready != null && ready.quality.isNotEmpty(),
+                    enter = expandHorizontally() + fadeIn() + scaleIn(initialScale = 0.6f),
+                    exit = fadeOut()
                 ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Stream", tint = colors.btnFg)
+                    Row {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            ready?.quality ?: "",
+                            color = colors.fg.copy(alpha = 0.8f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .background(colors.fg.copy(alpha = 0.08f), RoundedCornerShape(50))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
                 }
-                lookup is DonghuaLookup.Failed -> Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).tap { controller.retry(ep) }.padding(4.dp)
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Retry", tint = colors.fg, modifier = Modifier.size(20.dp))
-                    Text(
-                        lookup.message,
-                        color = colors.fg,
-                        fontSize = 8.sp,
-                        lineHeight = 10.sp,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
-                    )
-                }
-                else -> Text("···", color = colors.fg.copy(alpha = 0.6f), fontSize = 16.sp)
             }
         }
 
-        // ---- Download (+ Rename once finished)
-        DownloadCell(
-            modifier = Modifier.weight(W_DOWNLOAD_D),
+        // Stream (plays the downloaded copy when there is one)
+        val canPlay = ready != null || mine.isNotEmpty()
+        AnimatedContent(
+            targetState = when {
+                canPlay -> 1
+                lookup is DonghuaLookup.Failed -> 2
+                else -> 0
+            },
+            transitionSpec = {
+                (fadeIn(tween(220)) + scaleIn(tween(280, easing = FastOutSlowInEasing), initialScale = 0.5f)) togetherWith
+                    fadeOut(tween(120))
+            },
+            contentAlignment = Alignment.Center,
+            label = "stream"
+        ) { state ->
+            when (state) {
+                1 -> RoundButton(Icons.Rounded.PlayArrow, "Stream", colors.btnBg, colors.btnFg) {
+                    if (mine.isNotEmpty()) onPlayLocal(mine.first().path)
+                    else ready?.let { onStream(it.url, fullTitle) }
+                }
+                2 -> RoundButton(
+                    Icons.Rounded.Refresh,
+                    "Retry",
+                    Color.Transparent,
+                    colors.fg,
+                    border = colors.fg.copy(alpha = 0.5f),
+                    onLongClick = {
+                        (lookup as? DonghuaLookup.Failed)?.let {
+                            Toast.makeText(context, it.message, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                ) { controller.retry(ep) }
+                else -> PendingCircle(colors)
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        DownloadButton(
             urls = ready?.let { listOf(it.url) },
             dl = dl,
             downloaded = mine,
