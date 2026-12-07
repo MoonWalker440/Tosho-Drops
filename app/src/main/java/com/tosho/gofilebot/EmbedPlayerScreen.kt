@@ -83,12 +83,47 @@ private const val BRIDGE_JS = """
     seek: function (s) { if (find()) v.currentTime = s; },
     rate: function (r) { if (find()) v.playbackRate = r; }
   };
-  var css = document.createElement('style');
-  css.textContent = 'video{position:fixed!important;top:0!important;left:0!important;width:100vw!important;height:100vh!important;z-index:2147483647!important;background:#000!important;object-fit:contain!important}';
-  document.head.appendChild(css);
-  var started = false;
+  // Odysee's page leaves the <video> 0 px tall. Inline !important styles beat its stylesheet, and the
+  // player re-applies its own, so this runs on every tick.
+  function fit() {
+    var w = innerWidth || document.documentElement.clientWidth || screen.width;
+    var h = innerHeight || document.documentElement.clientHeight || screen.height;
+    var s = {
+      position: 'fixed', top: '0px', left: '0px', right: 'auto', bottom: 'auto',
+      width: w + 'px', height: h + 'px', 'max-width': 'none', 'max-height': 'none',
+      'min-width': '0px', 'min-height': '0px', margin: '0px', padding: '0px', transform: 'none',
+      'z-index': '2147483647', background: '#000', 'object-fit': 'contain', opacity: '1', visibility: 'visible', display: 'block'
+    };
+    for (var k in s) v.style.setProperty(k, s[k], 'important');
+  }
+  var started = false, misses = 0;
+  // Odysee's embed shows a play overlay and only creates the <video> after it is clicked.
+  function press() {
+    var sels = ['.embed__overlay-wrapper', '.embed__overlay-button', '.vjs-big-play-button', '[class*="play"]'];
+    for (var i = 0; i < sels.length; i++) {
+      var el = document.querySelector(sels[i]);
+      if (el) { el.click(); return; }
+    }
+  }
+  // What the page really contains, shown on screen when no video ever appears.
+  function dump() {
+    var out = [];
+    (function walk(n, d) {
+      if (d > 4 || out.length > 40) return;
+      var c = typeof n.className === 'string' && n.className.trim() ? '.' + n.className.trim().split(/\s+/).slice(0, 2).join('.') : '';
+      out.push(new Array(d + 1).join('-') + n.tagName.toLowerCase() + c);
+      for (var i = 0; i < n.children.length && i < 6; i++) walk(n.children[i], d + 1);
+    })(document.body, 0);
+    return innerWidth + 'x' + innerHeight + ' ' + out.join(' ').slice(0, 600);
+  }
   setInterval(function () {
-    if (!find()) { Tosho.state(false, 0, 0, true, ''); return; }
+    if (!find()) {
+      misses++;
+      if (misses % 4 === 1) press();
+      Tosho.state(false, 0, 0, true, misses > 40 ? 'No video on the page: ' + dump() : '');
+      return;
+    }
+    fit();
     if (!started) { started = true; v.controls = false; v.play().catch(function () {}); }
     var e = v.error;
     Tosho.state(

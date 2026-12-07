@@ -58,7 +58,7 @@ class FeedController(private val scope: CoroutineScope) {
 
     /** Real file names read from Gofile, keyed by [MultiFile.id]. */
     val fileNames = KeyedState<String, String>()
-    private val gofile = GofileClient()
+    private val gofile = GofileClient.shared
     private val nameGate = Semaphore(2)
 
     var loading by mutableStateOf(false)

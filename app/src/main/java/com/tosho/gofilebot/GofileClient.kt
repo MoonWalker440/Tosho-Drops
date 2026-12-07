@@ -38,7 +38,7 @@ class GofileClient {
             .build()
         client.newCall(req).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) throw IOException("Gofile account error " + resp.code)
+            if (!resp.isSuccessful) throw IOException(httpError("Gofile account error", resp.code, resp.header("Retry-After"), body))
             val t = JSONObject(body).optJSONObject("data")?.optString("token").orEmpty()
             if (t.isBlank()) throw IOException("Gofile did not return a token")
             guestToken = t
@@ -63,7 +63,8 @@ class GofileClient {
                     .build()
                 client.newCall(req).execute().use { resp ->
                     val body = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) throw IOException("Gofile error " + resp.code)
+                    if (resp.code == 429) throw RateLimited(httpError("Gofile error", resp.code, resp.header("Retry-After"), body))
+                    if (!resp.isSuccessful) throw IOException(httpError("Gofile error", resp.code, resp.header("Retry-After"), body))
                     val json = JSONObject(body)
                     if (json.optString("status") != "ok") {
                         throw IOException("Gofile says: " + json.optString("status"))
@@ -72,6 +73,8 @@ class GofileClient {
                     collect(json.getJSONObject("data"), out)
                     return out
                 }
+            } catch (e: RateLimited) {
+                throw e // asking again right away (with a new guest account) only makes it worse
             } catch (e: IOException) {
                 last = e
             }
@@ -140,8 +143,18 @@ class GofileClient {
         }
     }
 
+    /** "Gofile error 429 (retry in 60s): {"status":"error-rateLimit"...}" - the server's own words. */
+    private fun httpError(what: String, code: Int, retryAfter: String?, body: String): String =
+        what + " " + code + (if (retryAfter != null) " (retry in " + retryAfter + "s)" else "") +
+            (if (body.isNotBlank()) ": " + body.take(160) else "")
+
+    private class RateLimited(message: String) : IOException(message)
+
     companion object {
-        private const val UA = "Mozilla/5.0 (Android 14; Mobile) ToshoDrops/1.0"
+        /** One guest account for the whole app (Feed names and Downloads share it). */
+        val shared = GofileClient()
+
+        private const val UA ="Mozilla/5.0 (Android 14; Mobile) ToshoDrops/1.0"
 
         /**
          * Gofile asks website clients to send this value. It is the one piece of this

@@ -36,7 +36,7 @@ sealed class DlState {
 /** App-wide downloads: lives outside the UI so switching pages never stops a download. */
 object DownloadCenter {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val gofile = GofileClient()
+    private val gofile = GofileClient.shared
     private val saveLock = Mutex()
 
     private val _active = MutableStateFlow<Map<String, DlState>>(emptyMap())
