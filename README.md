@@ -8,18 +8,22 @@ Built with Kotlin and Jetpack Compose (Material 3).
 
 - **Feed** – latest Animetosho uploads with search and infinite scroll. Quick links to MyAnimeList, MyDramaList and Nyaa for each title.
 - **Downloads** – grab files straight from Gofile mirrors, with a foreground download service and progress tracking.
+- **Donghua** – newest episodes from [animexin.dev](https://animexin.dev) with infinite scroll. Each row finds the English hardsub Odysee stream so you can play it in the app or download it.
 - **Player** – built-in video player (Media3 / ExoPlayer) for downloaded files.
 - **Telegram bot** – background scanner (WorkManager) checks for new releases and posts them to your channel or chat.
   - Block uploaders you don't want posted.
   - Live activity log.
   - Schedule: choose how often to check and limit posting to set hours.
+- **New release alerts** – add uploaders to a watch list in **Settings** to get a phone notification when they post something new. This works without setting up Telegram.
 - **Themes** – AMOLED black or Material 3 dark.
 - **Start screen** – open on the Feed or the Bot setup.
 
 ## Install
 
 1. Open the [Actions tab](../../actions) and pick the latest green **Build APK** run.
-2. Download the `ToshoDrops-debug-apk` artifact, unzip it and install the APK.
+2. Download an artifact, unzip it and install the APK:
+   - `ToshoDrops-FAST-apk` – minified release build (smaller and faster). Only present when the release build succeeded.
+   - `ToshoDrops-debug-apk` – debug build, always produced.
 
 Every build is signed with the same key, so new APKs install over old ones without losing data.
 
@@ -37,10 +41,11 @@ Tip: in **Settings**, open battery settings and allow unrestricted battery use s
 Requirements: JDK 17, Android SDK 34.
 
 ```bash
-./gradlew assembleDebug
+./gradlew assembleDebug     # debug APK -> app/build/outputs/apk/debug/
+./gradlew assembleRelease   # minified APK (R8 + resource shrinking) -> app/build/outputs/apk/release/
 ```
 
-APK output: `app/build/outputs/apk/debug/`.
+R8 rules for the release build are in `app/proguard-rules.pro`.
 
 CI builds every push via [`.github/workflows/blank.yml`](.github/workflows/blank.yml).
 
@@ -56,13 +61,19 @@ app/src/main/java/com/tosho/gofilebot/
   GofileClient.kt        Gofile API + file download
   DownloadCenter.kt      download queue
   DownloadService.kt     foreground download service
+  DonghuaScreen.kt       Donghua episode list UI
+  DonghuaController.kt   Donghua loading, paging, stream lookup
+  DonghuaClient.kt       animexin.dev + Odysee client
+  DonghuaParser.kt       episode list + Odysee link parsing
   PlayerScreen.kt        video player
   BotScreen.kt           Telegram bot setup, uploaders, logs
   ScheduleTab.kt         scan interval + posting hours
   ToshoScanWorker.kt     background release scanner
   TelegramClient.kt      Telegram Bot API client
+  ReleaseNotifier.kt     phone notifications for watched uploaders
   DataStoreManager.kt    saved settings
-  SettingsScreen.kt      theme + start screen
+  SettingsScreen.kt      theme, start screen, release alerts
+  Tap.kt                 lightweight tap modifier for feed rows
 ```
 
 ## Requirements
