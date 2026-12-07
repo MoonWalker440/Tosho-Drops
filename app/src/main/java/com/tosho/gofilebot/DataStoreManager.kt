@@ -42,6 +42,9 @@ class DataStoreManager(private val context: Context) {
         val DOWNLOADS = stringPreferencesKey("downloads")
 
         val SCAN_INTERVAL_HOURS = intPreferencesKey("scan_interval_hours")
+        val NOTIFY_ENABLED = booleanPreferencesKey("notify_enabled")
+        val WATCH_UPLOADERS = stringSetPreferencesKey("watch_uploaders")
+        val NOTIFIED_IDS = stringSetPreferencesKey("notified_ids")
         val WINDOW_ENABLED = booleanPreferencesKey("post_window_enabled")
         val WINDOW_START = intPreferencesKey("post_window_start")
         val WINDOW_END = intPreferencesKey("post_window_end")
@@ -64,6 +67,40 @@ class DataStoreManager(private val context: Context) {
 
     val themeModeFlow: Flow<String> = context.dataStore.data.map { it[THEME_MODE] ?: "amoled" }
     val defaultHomeFlow: Flow<String> = context.dataStore.data.map { it[DEFAULT_HOME] ?: "bot" }
+
+    // ---- New-release notifications for chosen uploaders
+    val notifyEnabledFlow: Flow<Boolean> = context.dataStore.data.map { it[NOTIFY_ENABLED] ?: false }
+    val watchUploadersFlow: Flow<Set<String>> = context.dataStore.data.map { it[WATCH_UPLOADERS] ?: emptySet() }
+
+    suspend fun setNotifyEnabled(on: Boolean) { context.dataStore.edit { it[NOTIFY_ENABLED] = on } }
+
+    suspend fun addWatchUploader(name: String) {
+        val clean = name.trim().trimStart('#')
+        if (clean.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[WATCH_UPLOADERS]?.toMutableSet() ?: mutableSetOf()
+            if (current.none { ReleaseNotifier.normName(it) == ReleaseNotifier.normName(clean) }) current.add(clean)
+            prefs[WATCH_UPLOADERS] = current
+        }
+    }
+
+    suspend fun removeWatchUploader(name: String) {
+        context.dataStore.edit { prefs ->
+            prefs[WATCH_UPLOADERS] = (prefs[WATCH_UPLOADERS] ?: emptySet()).filterNot { it == name }.toSet()
+        }
+    }
+
+    /** True when alerts are switched on and at least one uploader is being watched. */
+    suspend fun notificationsActive(): Boolean =
+        notifyEnabledFlow.first() && watchUploadersFlow.first().isNotEmpty()
+
+    suspend fun getNotifiedIds(): Set<String> = context.dataStore.data.first()[NOTIFIED_IDS] ?: emptySet()
+
+    suspend fun markNotified(id: String) {
+        context.dataStore.edit { prefs ->
+            prefs[NOTIFIED_IDS] = trimByNewestId((prefs[NOTIFIED_IDS] ?: emptySet()) + id, 1500) { it }
+        }
+    }
 
     suspend fun setThemeMode(key: String) { context.dataStore.edit { it[THEME_MODE] = key } }
     suspend fun setDefaultHome(key: String) { context.dataStore.edit { it[DEFAULT_HOME] = key } }

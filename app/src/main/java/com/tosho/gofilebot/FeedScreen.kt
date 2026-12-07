@@ -94,11 +94,11 @@ private val OnLimeText = Color(0xFF0B0F00)
 private val OnDarkText = Color(0xFFECECEE)
 
 @Immutable
-private data class RowColors(val bg: Color, val fg: Color, val btnBg: Color, val btnFg: Color)
+internal data class RowColors(val bg: Color, val fg: Color, val btnBg: Color, val btnFg: Color)
 
 /** Yellow box, then dark box, then yellow ... */
 @Composable
-private fun rowColors(even: Boolean): RowColors {
+internal fun rowColors(even: Boolean): RowColors {
     val dark = MaterialTheme.colorScheme.surfaceVariant
     return remember(even, dark) {
         if (even) RowColors(Lime, OnLimeText, Color.Black, Lime)
@@ -211,7 +211,7 @@ private fun TableHeader() {
             .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         HeaderCell("Title", W_TITLE, TextAlign.Start, c)
-        HeaderCell("MAL/MDL", W_MDL, TextAlign.Center, c)
+        HeaderCell("MAL", W_MDL, TextAlign.Center, c)
         HeaderCell("DDL", W_DDL, TextAlign.Center, c)
         HeaderCell("Download", W_DOWNLOAD, TextAlign.Center, c)
         HeaderCell("Watch", W_WATCH, TextAlign.Center, c)
@@ -419,10 +419,7 @@ private fun TitleCell(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .background(colors.btnBg)
-                                .combinedClickable(
-                                    onClick = { onTag(tag.text) },
-                                    onLongClick = { copyTags() }
-                                )
+                                .tap(onLongClick = { copyTags() }, onClick = { onTag(tag.text) })
                                 .padding(horizontal = 7.dp, vertical = 2.dp)
                         )
                     } else {
@@ -433,10 +430,7 @@ private fun TitleCell(
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .combinedClickable(
-                                    onClick = { onTag(tag.text) },
-                                    onLongClick = { copyTags() }
-                                )
+                                .tap(onLongClick = { copyTags() }, onClick = { onTag(tag.text) })
                                 .padding(vertical = 2.dp)
                         )
                     }
@@ -457,7 +451,7 @@ private fun TitleCell(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
                     .background(colors.btnBg)
-                    .clickable { onOpen(nyaaLink) }
+                    .tap { onOpen(nyaaLink) }
                     .padding(horizontal = 10.dp, vertical = 3.dp)
             )
             val sizeText = remember(item.size) { TitleParser.formatSize(item.size) }
@@ -492,19 +486,8 @@ private fun MalMdlCell(modifier: Modifier, info: TitleInfo, colors: RowColors, o
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
                 .background(colors.btnBg)
-                .clickable { onOpen(info.malUrl) }
+                .tap { onOpen(info.malUrl) }
                 .padding(horizontal = 9.dp, vertical = 5.dp)
-        )
-        Text(
-            "MDL",
-            color = colors.fg,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .border(1.dp, colors.fg.copy(alpha = 0.55f), RoundedCornerShape(50))
-                .clickable { onOpen(info.mdlUrl) }
-                .padding(horizontal = 9.dp, vertical = 4.dp)
         )
     }
 }
@@ -524,7 +507,7 @@ private fun GofileCell(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable { onOpen(lookup.urls.first()) }
+                    .tap { onOpen(lookup.urls.first()) }
                     .padding(4.dp)
             ) {
                 Icon(Icons.Rounded.Link, contentDescription = "Gofile link", tint = colors.fg, modifier = Modifier.size(20.dp))
@@ -542,7 +525,7 @@ private fun GofileCell(
                 tint = colors.fg,
                 modifier = Modifier
                     .size(22.dp)
-                    .clickable { onRetry() }
+                    .tap { onRetry() }
             )
             // A static dots label instead of a spinner: spinners animate every frame and
             // many of them on screen at once make scrolling stutter.
@@ -559,7 +542,7 @@ private fun LinkCell(modifier: Modifier, url: String, colors: RowColors, onOpen:
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .clip(RoundedCornerShape(12.dp))
-                .clickable { onOpen(url) }
+                .tap { onOpen(url) }
                 .padding(4.dp)
         ) {
             Icon(Icons.Rounded.Link, contentDescription = "Gofile link", tint = colors.fg, modifier = Modifier.size(20.dp))
@@ -585,7 +568,7 @@ private fun ExpandCell(
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
                 .background(colors.btnBg)
-                .clickable(onClick = onClick)
+                .tap(onClick = onClick)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -610,7 +593,7 @@ private fun ExpandCell(
 
 /** Download button -> progress -> "Downloaded" + Rename. [urls] is null until the link is known. */
 @Composable
-private fun DownloadCell(
+internal fun DownloadCell(
     modifier: Modifier,
     urls: List<String>?,
     dl: DlState?,
@@ -677,7 +660,7 @@ private fun WatchCell(modifier: Modifier, downloaded: List<DownloadedVideo>, col
                 .size(38.dp)
                 .clip(CircleShape)
                 .background(if (canWatch) colors.btnBg else colors.btnBg.copy(alpha = 0.25f))
-                .clickable(enabled = canWatch, onClick = onWatch),
+                .tap(enabled = canWatch, onClick = onWatch),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -699,7 +682,7 @@ private fun LinkChip(text: String, color: Color, onClick: () -> Unit) {
         modifier = Modifier
             .clip(RoundedCornerShape(50))
             .border(1.dp, color.copy(alpha = 0.55f), RoundedCornerShape(50))
-            .clickable(onClick = onClick)
+            .tap(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 2.dp)
     )
 }
@@ -717,7 +700,7 @@ private fun Pill(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
             .background(if (enabled) bg else bg.copy(alpha = 0.25f))
-            .clickable(enabled = enabled, onClick = onClick)
+            .tap(enabled = enabled, onClick = onClick)
             .padding(horizontal = 9.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
@@ -735,7 +718,7 @@ private fun Pill(
 }
 
 @Composable
-private fun RenameDialog(files: List<DownloadedVideo>, onDismiss: () -> Unit) {
+internal fun RenameDialog(files: List<DownloadedVideo>, onDismiss: () -> Unit) {
     val names = remember { files.map { mutableStateOf(File(it.path).name) } }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -820,7 +803,7 @@ private fun SearchBar(controller: FeedController) {
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .background(if (on) primary else MaterialTheme.colorScheme.surfaceVariant)
-                            .clickable { controller.toggleTag(tag) }
+                            .tap { controller.toggleTag(tag) }
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }

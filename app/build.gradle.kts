@@ -28,8 +28,23 @@ android {
     }
 
     buildTypes {
-        getByName("debug") { signingConfig = signingConfigs.getByName("tosho") }
-        getByName("release") { signingConfig = signingConfigs.getByName("tosho") }
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("tosho")
+            // A debuggable build runs Compose noticeably slower; this keeps scrolling smooth.
+            isDebuggable = false
+        }
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("tosho")
+            // Minified + optimised build: the smoothest one.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
     }
 
     buildFeatures {

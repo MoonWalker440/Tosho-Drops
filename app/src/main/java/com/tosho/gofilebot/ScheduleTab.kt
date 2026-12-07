@@ -49,7 +49,7 @@ fun ScheduleTab(dataStore: DataStoreManager) {
     fun change(save: suspend () -> Unit) {
         scope.launch {
             save()
-            if (running) ToshoScanWorker.scheduleNext(context, dataStore)
+            if (running || dataStore.notificationsActive()) ToshoScanWorker.scheduleNext(context, dataStore)
         }
     }
 

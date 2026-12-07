@@ -121,7 +121,12 @@ fun PlayerScreen(playlist: List<DownloadedVideo>, startPath: String, onClose: ()
     LaunchedEffect(index) {
         error = null
         position = 0L
-        player.setMediaItem(MediaItem.fromUri(Uri.fromFile(File(list[index].path))))
+        val source = list[index].path
+        player.setMediaItem(
+            MediaItem.fromUri(
+                if (source.startsWith("http", ignoreCase = true)) Uri.parse(source) else Uri.fromFile(File(source))
+            )
+        )
         player.prepare()
         player.playWhenReady = true
     }
@@ -217,7 +222,8 @@ fun PlayerScreen(playlist: List<DownloadedVideo>, startPath: String, onClose: ()
                     RoundButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back") { onClose() }
                     Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text(
-                            File(list[index].path).name,
+                            if (list[index].path.startsWith("http", ignoreCase = true)) list[index].title
+                            else File(list[index].path).name,
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,

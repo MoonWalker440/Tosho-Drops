@@ -97,6 +97,8 @@ fun BotScreen(dataStore: DataStoreManager) {
                                 ToshoScanWorker.schedule(context, dataStore)
                             } else {
                                 ToshoScanWorker.cancel(context)
+                                // Keep the checks going if release alerts still need them.
+                                ToshoScanWorker.refreshSchedule(context, dataStore)
                                 dataStore.appendLog("Scanner stopped.")
                             }
                         }

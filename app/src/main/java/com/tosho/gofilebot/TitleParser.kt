@@ -1,11 +1,14 @@
 package com.tosho.gofilebot
 
+import androidx.compose.runtime.Immutable
 import java.net.URLEncoder
 
 enum class TagKind { UPLOADER, RESOLUTION, CODEC, DUAL }
 
+@Immutable
 data class TitleTag(val text: String, val kind: TagKind)
 
+@Immutable
 data class TitleInfo(
     val tags: List<TitleTag>,
     val showName: String,

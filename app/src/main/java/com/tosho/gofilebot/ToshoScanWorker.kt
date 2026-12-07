@@ -45,12 +45,12 @@ class ToshoScanWorker(
                 )
                 Result.success()
             } else {
-                runScan()
+                runScan(manual)
             }
         }
 
         // Plan the next check (one interval from now, or when the posting hours open).
-        if (result !is Result.Failure && dataStore.isRunningFlow.first()) {
+        if (result !is Result.Failure && (dataStore.isRunningFlow.first() || dataStore.notificationsActive())) {
             try {
                 scheduleNext(applicationContext, dataStore)
             } catch (e: Exception) {
@@ -60,11 +60,15 @@ class ToshoScanWorker(
         return result
     }
 
-    private suspend fun runScan(): Result {
+    private suspend fun runScan(manual: Boolean): Result {
         val token = dataStore.botTokenFlow.first()
         val chatId = dataStore.chatIdFlow.first()
 
-        if (token.isBlank() || chatId.isBlank()) {
+        // Telegram posting needs the credentials, and (for the repeating checks) the bot switched on.
+        val canPost = token.isNotBlank() && chatId.isNotBlank() && (manual || dataStore.isRunningFlow.first())
+        val notifyOn = dataStore.notificationsActive()
+
+        if (!canPost && !notifyOn) {
             dataStore.appendLog("Missing Bot Token or Chat ID.")
             return Result.failure()
         }
@@ -78,6 +82,23 @@ class ToshoScanWorker(
         try {
             val blocked = dataStore.getBlockedUploaders()
             val handled = (dataStore.getPostedIds() + dataStore.getIgnoredIds()).toMutableSet()
+            val watch = dataStore.watchUploadersFlow.first().map { ReleaseNotifier.normName(it) }.toSet()
+            val notified = dataStore.getNotifiedIds().toMutableSet()
+            // Without Telegram posting, "notified" doubles as "already looked at".
+            if (!canPost) handled.addAll(notified)
+            var notifyCount = 0
+
+            suspend fun maybeNotify(meta: ToshoMeta) {
+                if (!notifyOn || notified.contains(meta.id)) return
+                if (ReleaseNotifier.normName(meta.uploader) !in watch) return
+                if (notifyCount >= MAX_NOTIFY_PER_SCAN) return
+                if (ReleaseNotifier.show(applicationContext, meta.id, meta.uploader, meta.title, meta.size)) {
+                    notifyCount++
+                    dataStore.appendLog("Notified: " + meta.title.take(42))
+                }
+                dataStore.markNotified(meta.id)
+                notified.add(meta.id)
+            }
             val postedLinks = dataStore.getPostedLinkUrls().toMutableSet()
             val pending = dataStore.getPendingEntries()
 
@@ -107,6 +128,15 @@ class ToshoScanWorker(
 
                     val meta = toshoApi.fetchMeta(id) ?: continue
 
+                    if (!canPost) {
+                        // Notification-only scan: tell about watched uploaders, never touch Telegram state.
+                        if (meta.status.lowercase() !in BAD_STATUSES) maybeNotify(meta)
+                        dataStore.markNotified(id)
+                        notified.add(id)
+                        handled.add(id)
+                        continue
+                    }
+
                     if (blocked.any { it.equals(meta.uploader, ignoreCase = true) }) {
                         dataStore.markIgnored(id)
                         handled.add(id)
@@ -120,6 +150,8 @@ class ToshoScanWorker(
                         dataStore.appendLog("Skipped, not cached (#" + id + ")")
                         continue
                     }
+
+                    maybeNotify(meta)
 
                     val page = toshoApi.fetchPage(meta.postUrl) ?: continue
 
@@ -236,6 +268,7 @@ class ToshoScanWorker(
         /** Gives up on a release whose GoFile link never appeared after this long. */
         private const val PENDING_TTL_MS = 12L * 60L * 60L * 1000L
         private const val MAX_PER_SCAN = 200
+        private const val MAX_NOTIFY_PER_SCAN = 8
         private val BAD_STATUSES = setOf("skipped", "failed", "broken")
 
         /** Shared by every worker in this app, so scans never overlap. */
@@ -257,9 +290,19 @@ class ToshoScanWorker(
             enqueueChain(context, dataStore, ExistingWorkPolicy.REPLACE)
         }
 
+        /** Alerts or the bot were switched: keep the checks running only while something needs them. */
+        suspend fun refreshSchedule(context: Context, dataStore: DataStoreManager) {
+            if (dataStore.isRunningFlow.first() || dataStore.notificationsActive()) {
+                WorkManager.getInstance(context).cancelUniqueWork(OLD_PERIODIC_NAME)
+                enqueueChain(context, dataStore, ExistingWorkPolicy.KEEP)
+            } else {
+                cancel(context)
+            }
+        }
+
         /** App opened: make sure a check is planned if the bot is on, without resetting it. */
         suspend fun ensureScheduled(context: Context, dataStore: DataStoreManager) {
-            if (!dataStore.isRunningFlow.first()) return
+            if (!dataStore.isRunningFlow.first() && !dataStore.notificationsActive()) return
             WorkManager.getInstance(context).cancelUniqueWork(OLD_PERIODIC_NAME)
             enqueueChain(context, dataStore, ExistingWorkPolicy.KEEP)
         }

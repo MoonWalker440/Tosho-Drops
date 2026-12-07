@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RssFeed
@@ -119,6 +120,7 @@ class MainActivity : ComponentActivity() {
 private enum class Page(val key: String, val label: String, val icon: ImageVector) {
     BOT("bot", "Tosho Bot", Icons.Rounded.SmartToy),
     FEED("feed", "Animetosho Feed", Icons.Rounded.RssFeed),
+    DONGHUA("donghua", "Donghua", Icons.Rounded.Movie),
     SETTINGS("settings", "Settings", Icons.Rounded.Settings)
 }
 
@@ -128,6 +130,7 @@ fun MainScreen(dataStore: DataStoreManager) {
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val feedController = remember { FeedController(scope) }
+    val donghuaController = remember { DonghuaController(scope) }
 
     // The default home page is applied once, as soon as the setting has been read.
     val homeSetting by dataStore.defaultHomeFlow.collectAsState(initial = null)
@@ -138,6 +141,8 @@ fun MainScreen(dataStore: DataStoreManager) {
     val page = Page.values().firstOrNull { it.key == pageKey }
 
     var playPath by remember { mutableStateOf<String?>(null) }
+    // Set when streaming a link instead of playing a downloaded file.
+    var streamList by remember { mutableStateOf<List<DownloadedVideo>?>(null) }
 
     BackHandler(enabled = drawerState.isOpen) {
         scope.launch { drawerState.close() }
@@ -221,6 +226,15 @@ fun MainScreen(dataStore: DataStoreManager) {
                                 }
                             },
                             actions = {
+                                if (page == Page.DONGHUA) {
+                                    IconButton(onClick = { donghuaController.refresh() }) {
+                                        Icon(
+                                            Icons.Rounded.Refresh,
+                                            contentDescription = "Refresh Donghua",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
                                 if (page == Page.FEED) {
                                     IconButton(onClick = {
                                         if (feedController.searchOpen) feedController.closeSearch()
@@ -254,6 +268,14 @@ fun MainScreen(dataStore: DataStoreManager) {
                                 controller = feedController,
                                 onPlay = { path -> playPath = path }
                             )
+                            Page.DONGHUA -> DonghuaScreen(
+                                controller = donghuaController,
+                                onPlayLocal = { path -> streamList = null; playPath = path },
+                                onStream = { url, title ->
+                                    streamList = listOf(DownloadedVideo("stream", title, url))
+                                    playPath = url
+                                }
+                            )
                             Page.SETTINGS -> SettingsScreen(dataStore)
                         }
                     }
@@ -263,9 +285,9 @@ fun MainScreen(dataStore: DataStoreManager) {
 
         playPath?.let { path ->
             PlayerScreen(
-                playlist = DownloadCenter.videos.value,
+                playlist = streamList ?: DownloadCenter.videos.value,
                 startPath = path,
-                onClose = { playPath = null }
+                onClose = { playPath = null; streamList = null }
             )
         }
     }

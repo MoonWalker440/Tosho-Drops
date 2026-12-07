@@ -16,6 +16,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.FileOutputStream
+import java.util.concurrent.TimeUnit
 import java.io.File
 import java.io.IOException
 
@@ -112,6 +116,89 @@ object DownloadCenter {
                 throw e
             } catch (e: Exception) {
                 setState(releaseId, DlState.Failed(e.localizedMessage ?: "Download failed"))
+            }
+        }
+    }
+
+    private val directClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .build()
+    }
+
+    /**
+     * Downloads one plain video link (used by the Donghua page). Resumes from a partial file
+     * after a network hiccup and shows progress like every other download.
+     */
+    fun startDirect(releaseId: String, title: String, url: String, fileName: String) {
+        val dir = folder ?: return
+        val current = _active.value[releaseId]
+        if (current != null && current !is DlState.Failed) return
+        if (_videos.value.any { it.releaseId == releaseId }) return
+
+        setState(releaseId, DlState.Resolving)
+        startService()
+        scope.launch {
+            try {
+                val target = uniqueFile(dir, safeName(fileName))
+                val partial = File(dir, target.name + ".part")
+                var attempt = 0
+                while (true) {
+                    try {
+                        directFetch(url, partial) { p -> setState(releaseId, DlState.Running(p, 1, 1)) }
+                        break
+                    } catch (e: IOException) {
+                        attempt++
+                        if (attempt >= MAX_RETRIES) throw e
+                        delay(3000L * attempt)
+                    }
+                }
+                if (!partial.renameTo(target)) throw IOException("Could not save the file")
+                _videos.update { listOf(DownloadedVideo(releaseId, title, target.absolutePath)) + it }
+                persist()
+                clearState(releaseId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                setState(releaseId, DlState.Failed(e.localizedMessage ?: "Download failed"))
+            }
+        }
+    }
+
+    /** Writes [url] into [partial], continuing from the bytes already there. */
+    private fun directFetch(url: String, partial: File, onProgress: (Float) -> Unit) {
+        val existing = if (partial.exists()) partial.length() else 0L
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) Chrome/124.0 Mobile Safari/537.36")
+            .apply { if (existing > 0) header("Range", "bytes=" + existing + "-") }
+            .build()
+        directClient.newCall(req).execute().use { resp ->
+            if (resp.code == 416) return // the partial file is already complete
+            if (!resp.isSuccessful) throw IOException("Download error " + resp.code)
+            val body = resp.body ?: throw IOException("Empty response")
+            val resumed = resp.code == 206
+            val base = if (resumed) existing else 0L
+            val total = body.contentLength().let { if (it > 0) it + base else -1L }
+            FileOutputStream(partial, resumed).use { out ->
+                val buf = ByteArray(64 * 1024)
+                var written = base
+                var lastTick = 0L
+                body.byteStream().use { input ->
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        written += n
+                        val now = System.currentTimeMillis()
+                        if (total > 0 && now - lastTick > 250) {
+                            lastTick = now
+                            onProgress((written.toFloat() / total).coerceIn(0f, 1f))
+                        }
+                    }
+                }
+                if (total > 0 && written < total) throw IOException("Connection dropped")
             }
         }
     }

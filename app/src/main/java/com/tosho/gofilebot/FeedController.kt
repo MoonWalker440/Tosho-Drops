@@ -1,5 +1,7 @@
 package com.tosho.gofilebot
 
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -14,18 +16,22 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /** One file of a release that contains several files. [id] is unique per file. */
+@Immutable
 data class MultiFile(val id: String, val url: String, val name: String)
 
 sealed class GofileLookup {
     object Loading : GofileLookup()
+    @Immutable
     data class Ready(val urls: List<String>) : GofileLookup()
     /** The release has several files, each with its own Gofile link. */
+    @Immutable
     data class Multi(val files: List<MultiFile>) : GofileLookup()
     object None : GofileLookup()
     object Error : GofileLookup()
 }
 
 /** Holds the feed list + per-row Gofile lookups so they survive page switches. */
+@Stable
 class FeedController(private val scope: CoroutineScope) {
     private val api = ToshoApiClient()
     private val gate = Semaphore(3)

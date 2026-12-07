@@ -43,7 +43,7 @@ class TelegramClient {
         return sb.toString().trimEnd()
     }
 
-    /** Posts one release. Buttons: AnimeTosho + Nyaa, then MyAnimeList + MyDramaList. */
+    /** Posts one release. Buttons: AnimeTosho + Nyaa, then MAL. */
     fun sendRelease(token: String, chatId: String, release: ToshoRelease): Boolean {
         val info = TitleParser.parse(release.title, release.uploader)
         val nyaa = release.nyaaUrl ?: TitleParser.nyaaSearch(release.title)
@@ -52,7 +52,7 @@ class TelegramClient {
 
         val rows = JSONArray()
             .put(JSONArray().put(btn("AnimeTosho", release.postUrl)).put(btn("Nyaa", nyaa)))
-            .put(JSONArray().put(btn("MyAnimeList", info.malUrl)).put(btn("MyDramaList", info.mdlUrl)))
+            .put(JSONArray().put(btn("MAL", info.malUrl)))
 
         val payload = JSONObject()
             .put("chat_id", chatId)

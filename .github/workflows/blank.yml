@@ -86,10 +86,28 @@ jobs:
           path: ${{ steps.find.outputs.dir }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
+      - name: Build fast (minified) APK
+        id: fast
+        continue-on-error: true
+        working-directory: ${{ steps.find.outputs.dir }}
+        run: |
+          set -o pipefail
+          gradle assembleRelease --stacktrace --no-daemon 2>&1 | tee "$RUNNER_TEMP/release.log"
+
+      - name: Upload fast APK
+        if: steps.fast.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ToshoDrops-FAST-apk
+          path: ${{ steps.find.outputs.dir }}/app/build/outputs/apk/release/*.apk
+          if-no-files-found: ignore
+
       - name: Upload build log
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: build-log
-          path: ${{ runner.temp }}/build.log
+          path: |
+            ${{ runner.temp }}/build.log
+            ${{ runner.temp }}/release.log
           if-no-files-found: ignore
