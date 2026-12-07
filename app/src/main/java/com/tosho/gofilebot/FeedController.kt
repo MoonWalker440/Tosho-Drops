@@ -4,7 +4,6 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
@@ -40,6 +39,7 @@ class FeedController(private val scope: CoroutineScope) {
     private var gen = 0
     private var serverQuery = ""
     private val searchTextCache = HashMap<String, String>()
+    private val infoCache = HashMap<String, TitleInfo>()
 
     /** What the user typed in the search bar, e.g. "#SubsNoJutsu 1080p #x265". */
     var query by mutableStateOf("")
@@ -54,10 +54,10 @@ class FeedController(private val scope: CoroutineScope) {
 
     /** Kept here so the scroll position survives switching pages. */
     val listState = androidx.compose.foundation.lazy.LazyListState()
-    val lookups = mutableStateMapOf<String, GofileLookup>()
+    val lookups = KeyedState<String, GofileLookup>()
 
     /** Real file names read from Gofile, keyed by [MultiFile.id]. */
-    val fileNames = mutableStateMapOf<String, String>()
+    val fileNames = KeyedState<String, String>()
     private val gofile = GofileClient()
     private val nameGate = Semaphore(2)
 
@@ -113,10 +113,12 @@ class FeedController(private val scope: CoroutineScope) {
         updateQuery(next.joinToString(" "))
     }
 
+    /** Tags, show name and links of a release, parsed once per release. */
+    fun info(item: FeedItem): TitleInfo =
+        infoCache.getOrPut(item.id) { TitleParser.parse(item.title, item.uploader) }
+
     private fun searchText(item: FeedItem): String =
-        searchTextCache.getOrPut(item.id) {
-            (item.title + " " + TitleParser.parse(item.title, item.uploader).tagLine).lowercase()
-        }
+        searchTextCache.getOrPut(item.id) { (item.title + " " + info(item).tagLine).lowercase() }
 
     /** Items that match every word typed in the search bar. */
     fun visible(): List<FeedItem> {
@@ -136,7 +138,7 @@ class FeedController(private val scope: CoroutineScope) {
     fun suggestions(): List<String> {
         val counts = LinkedHashMap<String, Int>()
         items.forEach { item ->
-            TitleParser.parse(item.title, item.uploader).tags.forEach { counts[it.text] = (counts[it.text] ?: 0) + 1 }
+            info(item).tags.forEach { counts[it.text] = (counts[it.text] ?: 0) + 1 }
         }
         return counts.entries.sortedByDescending { it.value }.take(14).map { it.key }
     }
@@ -218,7 +220,7 @@ class FeedController(private val scope: CoroutineScope) {
 
     /** Asks Gofile for the real file name of one file of a multi-file release. */
     suspend fun resolveName(file: MultiFile) {
-        if (fileNames.containsKey(file.id)) return
+        if (fileNames[file.id] != null) return
         val name: String? = withContext(Dispatchers.IO) {
             nameGate.withPermit {
                 try {

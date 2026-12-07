@@ -23,9 +23,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
@@ -60,8 +59,13 @@ fun SplashScreen() {
                 contentDescription = "Tosho Drops",
                 modifier = Modifier
                     .size(width = 78.dp, height = 90.dp)
-                    .scale(0.6f + 0.4f * appear.value)
-                    .alpha(appear.value)
+                    // Read the animation in the draw phase: no recomposition per frame.
+                    .graphicsLayer {
+                        val a = appear.value
+                        scaleX = 0.6f + 0.4f * a
+                        scaleY = scaleX
+                        alpha = a
+                    }
             )
             Spacer(Modifier.height(22.dp))
             Text(
@@ -69,14 +73,14 @@ fun SplashScreen() {
                 color = Color.White,
                 fontSize = 30.sp,
                 fontWeight = FontWeight.Black,
-                modifier = Modifier.alpha(appear.value)
+                modifier = Modifier.graphicsLayer { alpha = appear.value }
             )
             Spacer(Modifier.height(6.dp))
             Text(
                 "Loading the latest drops…",
                 color = Color(0xFFA3A9B3),
                 fontSize = 13.sp,
-                modifier = Modifier.alpha(appear.value)
+                modifier = Modifier.graphicsLayer { alpha = appear.value }
             )
             Spacer(Modifier.height(34.dp))
             LinearProgressIndicator(

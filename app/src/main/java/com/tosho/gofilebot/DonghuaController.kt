@@ -5,7 +5,6 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
@@ -34,7 +33,7 @@ class DonghuaController(private val scope: CoroutineScope) {
     private var gen = 0
 
     val items = mutableStateListOf<DonghuaEpisode>()
-    val lookups = mutableStateMapOf<String, DonghuaLookup>()
+    val lookups = KeyedState<String, DonghuaLookup>()
     val listState = LazyListState()
 
     var loading by mutableStateOf(false)

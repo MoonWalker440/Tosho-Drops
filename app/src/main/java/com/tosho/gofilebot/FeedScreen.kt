@@ -245,7 +245,7 @@ private fun FeedCard(
     onRename: (List<DownloadedVideo>) -> Unit
 ) {
     val colors = rowColors(even)
-    val info = remember(item.id) { TitleParser.parse(item.title, item.uploader) }
+    val info = controller.info(item)
     val onTag = remember(controller) { { tag: String -> controller.toggleTag(tag) } }
     var expanded by rememberSaveable(item.id) { mutableStateOf(false) }
 
