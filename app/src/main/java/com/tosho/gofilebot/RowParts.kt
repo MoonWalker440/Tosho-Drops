@@ -201,103 +201,19 @@ internal fun RowScope.PlayButton(visible: Boolean, colors: RowColors, onPlay: ()
     }
 }
 
-private enum class DlKind { PENDING, READY, RESOLVING, RUNNING, FAILED, DONE }
-
-/**
- * One round button that morphs through the whole download:
- * waiting for link (···) -> Download -> spinner -> progress ring with % -> Rename.
- * [urls] is null until the link is known. Long-press a failed download to see why it failed.
- */
+/** Rename button for videos of this row that are already on the phone (nothing when there are none). */
 @Composable
-internal fun DownloadButton(
-    urls: List<String>?,
-    dl: DlState?,
-    downloaded: List<DownloadedVideo>,
-    colors: RowColors,
-    onDownload: (List<String>) -> Unit,
-    onRename: () -> Unit
-) {
-    val context = LocalContext.current
-    val kind = when {
-        dl is DlState.Resolving -> DlKind.RESOLVING
-        dl is DlState.Running -> DlKind.RUNNING
-        dl is DlState.Failed -> DlKind.FAILED
-        downloaded.isNotEmpty() -> DlKind.DONE
-        urls != null -> DlKind.READY
-        else -> DlKind.PENDING
-    }
-    // Progress arrives 4x a second; animating between ticks makes the ring glide.
-    val progress by animateFloatAsState(
-        targetValue = (dl as? DlState.Running)?.progress ?: 0f,
-        animationSpec = tween(260, easing = LinearEasing),
-        label = "download progress"
+internal fun RenameButton(downloaded: List<DownloadedVideo>, colors: RowColors, onRename: () -> Unit) {
+    if (downloaded.isEmpty()) return
+    RoundButton(
+        Icons.Rounded.Edit,
+        "Rename",
+        Color.Transparent,
+        colors.fg,
+        border = colors.fg.copy(alpha = 0.5f),
+        onClick = onRename
     )
-
-    AnimatedContent(
-        targetState = kind,
-        transitionSpec = {
-            (fadeIn(tween(220)) + scaleIn(tween(280, easing = FastOutSlowInEasing), initialScale = 0.5f)) togetherWith
-                fadeOut(tween(120))
-        },
-        contentAlignment = Alignment.Center,
-        label = "download state"
-    ) { k ->
-        when (k) {
-            DlKind.PENDING -> PendingCircle(colors)
-            DlKind.READY -> RoundButton(Icons.Rounded.Download, "Download", colors.btnBg, colors.btnFg) {
-                urls?.let(onDownload)
-            }
-            DlKind.RESOLVING -> Box(Modifier.size(BTN), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(BTN - 8.dp),
-                    color = colors.btnBg,
-                    strokeWidth = 3.dp,
-                    strokeCap = StrokeCap.Round
-                )
-            }
-            DlKind.RUNNING -> Box(Modifier.size(BTN + 4.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier.fillMaxSize(),
-                    color = colors.btnBg,
-                    strokeWidth = 3.5.dp,
-                    trackColor = colors.fg.copy(alpha = 0.15f),
-                    strokeCap = StrokeCap.Round
-                )
-                val r = dl as? DlState.Running
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        ((r?.progress ?: 0f) * 100).toInt().toString() + "%",
-                        color = colors.fg,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Black
-                    )
-                    if (r != null && r.parts > 1) {
-                        Text(r.part.toString() + "/" + r.parts, color = colors.fg.copy(alpha = 0.7f), fontSize = 8.sp)
-                    }
-                }
-            }
-            DlKind.FAILED -> RoundButton(
-                Icons.Rounded.Replay,
-                "Retry download",
-                colors.btnBg,
-                colors.btnFg,
-                onLongClick = {
-                    (dl as? DlState.Failed)?.let { Toast.makeText(context, it.message, Toast.LENGTH_LONG).show() }
-                }
-            ) { urls?.let(onDownload) }
-            DlKind.DONE -> RoundButton(
-                Icons.Rounded.Edit,
-                "Rename",
-                Color.Transparent,
-                colors.fg,
-                border = colors.fg.copy(alpha = 0.5f),
-                onClick = onRename
-            )
-        }
-    }
 }
-
 @Composable
 internal fun RenameDialog(files: List<DownloadedVideo>, onDismiss: () -> Unit) {
     val names = remember { files.map { mutableStateOf(File(it.path).name) } }
