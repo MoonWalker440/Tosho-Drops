@@ -15,9 +15,6 @@ data class OdyseeClaim(
     val height: Int
 )
 
-/** Odysee's access signature for an unlisted video. */
-data class OdyseeSignature(val signature: String, val ts: String)
-
 /**
  * Pure Kotlin helpers for the Donghua section (no Android classes, so they can be tested anywhere):
  * reading episode lists, finding the "Hardsub English Odysee" player and turning an Odysee
@@ -130,20 +127,6 @@ object DonghuaParser {
             segs[0].startsWith("@") -> "lbry://" + conv(segs[0]) + "/" + conv(segs[1])
             else -> "lbry://" + segs[0] + "#" + segs[1].substringBefore(':')
         }
-    }
-
-    /**
-     * The signature an embed link carries (?signature=..&signature_ts=..). animexin's Odysee
-     * videos are unlisted: Odysee only hands out their stream link when this is passed along.
-     */
-    fun signatureFromEmbed(embed: String): OdyseeSignature? {
-        val params = embed.substringAfter('?', "").substringBefore('#').split('&').mapNotNull { p ->
-            val i = p.indexOf('=')
-            if (i <= 0) null else p.substring(0, i) to URLDecoder.decode(p.substring(i + 1), "UTF-8")
-        }.toMap()
-        val signature = params["signature"]
-        val ts = params["signature_ts"]
-        return if (!signature.isNullOrBlank() && !ts.isNullOrBlank()) OdyseeSignature(signature, ts) else null
     }
 
     fun qualityLabel(height: Int): String = if (height > 0) height.toString() + "p" else ""

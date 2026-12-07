@@ -142,8 +142,8 @@ fun MainScreen(dataStore: DataStoreManager) {
     val page = Page.values().firstOrNull { it.key == pageKey }
 
     var playPath by remember { mutableStateOf<String?>(null) }
-    // Set when streaming a link instead of playing a downloaded file.
-    var streamList by remember { mutableStateOf<List<DownloadedVideo>?>(null) }
+    // Set while a Donghua episode plays in its site's own embed player.
+    var embed by remember { mutableStateOf<EmbedVideo?>(null) }
 
     BackHandler(enabled = drawerState.isOpen) {
         scope.launch { drawerState.close() }
@@ -271,11 +271,7 @@ fun MainScreen(dataStore: DataStoreManager) {
                             )
                             Page.DONGHUA -> DonghuaScreen(
                                 controller = donghuaController,
-                                onPlayLocal = { path -> streamList = null; playPath = path },
-                                onStream = { url, title ->
-                                    streamList = listOf(DownloadedVideo("stream", title, url))
-                                    playPath = url
-                                }
+                                onWatch = { embed = it }
                             )
                             Page.SETTINGS -> SettingsScreen(dataStore)
                         }
@@ -286,10 +282,14 @@ fun MainScreen(dataStore: DataStoreManager) {
 
         playPath?.let { path ->
             PlayerScreen(
-                playlist = streamList ?: DownloadCenter.videos.value,
+                playlist = DownloadCenter.videos.value,
                 startPath = path,
-                onClose = { playPath = null; streamList = null }
+                onClose = { playPath = null }
             )
+        }
+
+        embed?.let { video ->
+            EmbedPlayerScreen(video = video, onClose = { embed = null })
         }
     }
 }

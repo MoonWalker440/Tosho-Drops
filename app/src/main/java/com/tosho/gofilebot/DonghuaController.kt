@@ -18,7 +18,7 @@ import kotlinx.coroutines.withContext
 sealed class DonghuaLookup {
     object Loading : DonghuaLookup()
     @Immutable
-    data class Ready(val stream: DonghuaStream) : DonghuaLookup()
+    data class Ready(val video: DonghuaVideo) : DonghuaLookup()
     @Immutable
     data class Failed(val message: String) : DonghuaLookup()
 }

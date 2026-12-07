@@ -67,16 +67,7 @@ private fun splitTitle(title: String): EpisodeTitle {
 
 /** Donghua: the newest episodes from animexin.dev, as cards like the AnimeTosho feed. */
 @Composable
-fun DonghuaScreen(
-    controller: DonghuaController,
-    onPlayLocal: (String) -> Unit,
-    onStream: (url: String, title: String) -> Unit
-) {
-    val activeState = DownloadCenter.active.collectAsState()
-    val videosState = DownloadCenter.videos.collectAsState()
-    var renameFiles by remember { mutableStateOf<List<DownloadedVideo>?>(null) }
-    val onRename = remember { { files: List<DownloadedVideo> -> renameFiles = files } }
-
+fun DonghuaScreen(controller: DonghuaController, onWatch: (EmbedVideo) -> Unit) {
     LaunchedEffect(Unit) {
         if (controller.items.isEmpty()) controller.loadMore()
     }
@@ -99,11 +90,7 @@ fun DonghuaScreen(
                 even = index % 2 == 0,
                 nearEnd = index >= controller.items.size - 4,
                 controller = controller,
-                activeState = activeState,
-                videosState = videosState,
-                onPlayLocal = onPlayLocal,
-                onStream = onStream,
-                onRename = onRename
+                onWatch = onWatch
             )
         }
         item(contentType = "footer") {
@@ -133,15 +120,13 @@ fun DonghuaScreen(
         }
     }
 
-    renameFiles?.let { files ->
-        RenameDialog(files = files, onDismiss = { renameFiles = null })
-    }
 }
 
 /**
  * One episode card:
- *   Show name                      (stream) (download)
+ *   Show name                      (watch)
  *   [EP 182] [1080p]
+ * No download: Odysee only serves these videos to its own embed player.
  */
 @Composable
 private fun DonghuaCard(
@@ -149,15 +134,10 @@ private fun DonghuaCard(
     even: Boolean,
     nearEnd: Boolean,
     controller: DonghuaController,
-    activeState: State<Map<String, DlState>>,
-    videosState: State<List<DownloadedVideo>>,
-    onPlayLocal: (String) -> Unit,
-    onStream: (String, String) -> Unit,
-    onRename: (List<DownloadedVideo>) -> Unit
+    onWatch: (EmbedVideo) -> Unit
 ) {
     val colors = rowColors(even)
     val context = LocalContext.current
-    val key = "dh:" + ep.id
     val title = remember(ep.id) { splitTitle(ep.title) }
     val firstTime = remember(ep.id) { controller.firstShow(ep.id) }
 
@@ -171,11 +151,7 @@ private fun DonghuaCard(
     }
 
     val lookup = controller.lookups[ep.id]
-    val ready = (lookup as? DonghuaLookup.Ready)?.stream
-    val dl by remember(key) { derivedStateOf { activeState.value[key] } }
-    val mine by remember(key) {
-        derivedStateOf { videosState.value.filter { it.releaseId == key }.sortedBy { it.name } }
-    }
+    val ready = (lookup as? DonghuaLookup.Ready)?.video
     val fullTitle = if (ready != null && ready.quality.isNotEmpty()) ep.title + " (" + ready.quality + ")" else ep.title
 
     Row(
@@ -229,11 +205,10 @@ private fun DonghuaCard(
             }
         }
 
-        // Stream (plays the downloaded copy when there is one)
-        val canPlay = ready != null || mine.isNotEmpty()
+        // Watch in Odysee's own player
         AnimatedContent(
             targetState = when {
-                canPlay -> 1
+                ready != null -> 1
                 lookup is DonghuaLookup.Failed -> 2
                 else -> 0
             },
@@ -245,9 +220,8 @@ private fun DonghuaCard(
             label = "stream"
         ) { state ->
             when (state) {
-                1 -> RoundButton(Icons.Rounded.PlayArrow, "Stream", colors.btnBg, colors.btnFg) {
-                    if (mine.isNotEmpty()) onPlayLocal(mine.first().path)
-                    else ready?.let { onStream(it.url, fullTitle) }
+                1 -> RoundButton(Icons.Rounded.PlayArrow, "Watch", colors.btnBg, colors.btnFg) {
+                    ready?.let { onWatch(EmbedVideo(it.embedUrl, fullTitle)) }
                 }
                 2 -> RoundButton(
                     Icons.Rounded.Refresh,
@@ -264,16 +238,5 @@ private fun DonghuaCard(
                 else -> PendingCircle(colors)
             }
         }
-        Spacer(Modifier.width(8.dp))
-        DownloadButton(
-            urls = ready?.let { listOf(it.url) },
-            dl = dl,
-            downloaded = mine,
-            colors = colors,
-            onDownload = {
-                ready?.let { DownloadCenter.startDirect(key, ep.title, it.url, it.fileName) }
-            },
-            onRename = { onRename(mine) }
-        )
     }
 }

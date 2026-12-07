@@ -9,8 +9,12 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/** A playable + downloadable direct video link. */
-data class DonghuaStream(val url: String, val fileName: String, val quality: String)
+/**
+ * One episode's video: Odysee's own embed player link (with the access signature animexin gives
+ * it) and the quality. Odysee only serves these unlisted videos to its own player, so the app
+ * plays them in that player and cannot download them.
+ */
+data class DonghuaVideo(val embedUrl: String, val quality: String)
 
 /** Talks to animexin.dev (episode list, player box) and to Odysee (direct video link). */
 class DonghuaClient {
@@ -72,10 +76,10 @@ class DonghuaClient {
     }
 
     /**
-     * Opens the episode page, picks "Hardsub English Odysee" from the player box and turns it
-     * into a direct video link. Throws IOException with a readable message.
+     * Opens the episode page, picks "Hardsub English Odysee" from the player box and checks with
+     * Odysee that the video exists (and its quality). Throws IOException with a readable message.
      */
-    fun resolve(ep: DonghuaEpisode): DonghuaStream {
+    fun resolve(ep: DonghuaEpisode): DonghuaVideo {
         val html = client.newCall(get(ep.url)).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("Episode page error " + resp.code)
             resp.body?.string().orEmpty()
@@ -85,13 +89,7 @@ class DonghuaClient {
         val lbry = DonghuaParser.lbryUrlFromEmbed(embed)
             ?: throw IOException("Unknown Odysee link")
         val claim = resolveClaim(lbry)
-
-        val url = streamingUrl(claim, DonghuaParser.signatureFromEmbed(embed))
-
-        val quality = DonghuaParser.qualityLabel(claim.height)
-        val ext = claim.sourceName.substringAfterLast('.', "").lowercase().takeIf { it in setOf("mp4", "mkv", "webm", "m4v") } ?: "mp4"
-        val fileName = ep.title + (if (quality.isNotEmpty()) " " + quality else "") + "." + ext
-        return DonghuaStream(url, fileName, quality)
+        return DonghuaVideo(embed, DonghuaParser.qualityLabel(claim.height))
     }
 
     private fun resolveClaim(lbryUrl: String): OdyseeClaim {
@@ -137,39 +135,6 @@ class DonghuaClient {
             }
         }
         throw IOException(last?.localizedMessage ?: "Could not reach Odysee")
-    }
-
-    /**
-     * Asks Odysee for the video's stream link, the same call its own player makes. Unlisted
-     * videos need [signature]; without it Odysee answers "missing required signature param".
-     * Throws IOException with Odysee's own message when it refuses.
-     */
-    private fun streamingUrl(claim: OdyseeClaim, signature: OdyseeSignature?): String {
-        val params = JSONObject()
-            .put("uri", "lbry://" + claim.name + "#" + claim.claimId)
-            .put("save_file", false)
-        if (signature != null) {
-            params.put("signature", signature.signature).put("signature_ts", signature.ts)
-        }
-        val payload = JSONObject()
-            .put("jsonrpc", "2.0")
-            .put("method", "get")
-            .put("params", params)
-            .put("id", 1)
-            .toString()
-        val req = Request.Builder().url("https://api.na-backend.odysee.com/api/v1/proxy?m=get")
-            .header("User-Agent", ua)
-            .post(payload.toRequestBody("application/json".toMediaType())).build()
-        client.newCall(req).execute().use { resp ->
-            val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) throw IOException("Odysee error " + resp.code)
-            val json = JSONObject(body)
-            val result = json.optJSONObject("result") ?: throw IOException("Odysee gave no stream link")
-            result.optJSONObject("error")?.let { throw IOException("Odysee: " + it.optString("message", "refused")) }
-            val url = result.optString("streaming_url", "")
-            if (url.isBlank()) throw IOException("Odysee gave no stream link")
-            return url
-        }
     }
 
     private fun get(url: String): Request = Request.Builder()
