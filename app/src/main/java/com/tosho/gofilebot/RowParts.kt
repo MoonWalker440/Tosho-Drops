@@ -1,5 +1,6 @@
 package com.tosho.gofilebot
 
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -56,12 +57,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.io.File
+import kotlinx.coroutines.delay
 
 /** Size of the round action buttons on every row. */
 internal val BTN = 44.dp
@@ -83,24 +86,51 @@ internal fun rowColors(even: Boolean): RowColors {
     }
 }
 
+/** When card entrances may play, and how cards that appear together are spaced out. */
+internal object Entrance {
+    /** False while the splash screen covers the app, so the first page rises in after it. */
+    var ready by mutableStateOf(false)
+
+    private var lastStart = 0L
+    private var inBurst = 0
+
+    /** Cards starting within a moment of each other (a page appearing) rise one after another. */
+    fun nextDelay(): Long {
+        val now = SystemClock.uptimeMillis()
+        inBurst = if (now - lastStart < 120) inBurst + 1 else 0
+        lastStart = now
+        return (inBurst * 70L).coerceAtMost(420L)
+    }
+}
+
 /**
- * Card entrance: fades in, rises and settles the first time a row is ever shown.
- * Rows scrolled back into view do not replay it. Runs in the draw phase only.
+ * Card entrance: fades in, rises with a little overshoot and settles, the first time a row is
+ * ever shown. Rows scrolled back into view do not replay it. Runs in the draw phase only.
+ *
+ * It starts when the card is PLACED, not when it is composed: LazyColumn composes the next card
+ * ahead of time while it is still off screen (prefetch), which used to play the whole animation
+ * where nobody could see it.
  */
 @Composable
 internal fun Modifier.appear(firstTime: Boolean): Modifier {
     val a = remember { Animatable(if (firstTime) 0f else 1f) }
-    LaunchedEffect(Unit) {
-        if (a.value < 1f) a.animateTo(1f, tween(380, easing = FastOutSlowInEasing))
+    var placed by remember { mutableStateOf(false) }
+    LaunchedEffect(placed, Entrance.ready) {
+        if (placed && Entrance.ready && a.value < 1f) {
+            delay(Entrance.nextDelay())
+            a.animateTo(1f, spring(dampingRatio = 0.7f, stiffness = 220f))
+        }
     }
-    return graphicsLayer {
-        val v = a.value
-        alpha = v
-        translationY = (1f - v) * 32.dp.toPx()
-        val s = 0.94f + 0.06f * v
-        scaleX = s
-        scaleY = s
-    }
+    return this
+        .onPlaced { if (!placed) placed = true }
+        .graphicsLayer {
+            val v = a.value
+            alpha = v.coerceIn(0f, 1f)
+            translationY = (1f - v) * 72.dp.toPx()
+            val s = 0.88f + 0.12f * v
+            scaleX = s
+            scaleY = s
+        }
 }
 
 @Composable

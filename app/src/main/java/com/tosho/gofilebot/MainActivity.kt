@@ -100,6 +100,7 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(Unit) {
                         delay(2600)
                         showSplash = false
+                        Entrance.ready = true
                     }
                     Box(modifier = Modifier.fillMaxSize()) {
                         MainScreen(dataStore)

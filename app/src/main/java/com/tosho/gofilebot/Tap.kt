@@ -44,14 +44,14 @@ fun Modifier.tap(
                 onPress = {
                     // A short wait, so a touch that turns into a scroll does not flash the press.
                     val down = scope.launch {
-                        delay(60)
-                        press.animateTo(0.9f, tween(110))
+                        delay(40)
+                        press.animateTo(0.85f, tween(110))
                     }
                     val tapped = tryAwaitRelease()
                     down.cancel()
                     scope.launch {
-                        // A quick tap ends before the press shows: give it a short dip so it still feels alive.
-                        if (tapped && press.value > 0.95f) press.animateTo(0.92f, tween(70))
+                        // A quick tap ends before the press shows: give it a dip so it still feels alive.
+                        if (tapped && press.value > 0.95f) press.animateTo(0.88f, tween(80))
                         press.animateTo(1f, spring(dampingRatio = 0.42f, stiffness = 700f))
                     }
                 },
