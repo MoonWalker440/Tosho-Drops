@@ -81,11 +81,22 @@ import kotlinx.coroutines.delay
 @Composable
 fun FeedScreen(controller: FeedController, onPlay: (String) -> Unit) {
     val uriHandler = LocalUriHandler.current
-    // Passed down as a State object and only read inside each row.
+    // These are passed down as State objects and only read inside each row, so a download
+    // progress tick redraws just that row instead of the whole list.
+    val activeState = DownloadCenter.active.collectAsState()
     val videosState = DownloadCenter.videos.collectAsState()
     var renameFiles by remember { mutableStateOf<List<DownloadedVideo>?>(null) }
     val onOpen = remember(uriHandler) { { url: String -> uriHandler.openUri(url) } }
     val onRename = remember { { files: List<DownloadedVideo> -> renameFiles = files } }
+
+    // When Gofile refuses an in-app download: say why, then open the Gofile page instead.
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        DownloadCenter.failures.collect { f ->
+            Toast.makeText(context, f.message, Toast.LENGTH_LONG).show()
+            uriHandler.openUri(f.url)
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (controller.items.isEmpty()) controller.loadMore()
@@ -132,6 +143,7 @@ fun FeedScreen(controller: FeedController, onPlay: (String) -> Unit) {
                     even = index % 2 == 0,
                     nearEnd = index >= visible.size - 4,
                     controller = controller,
+                    activeState = activeState,
                     videosState = videosState,
                     onOpen = onOpen,
                     onPlay = onPlay,
@@ -189,6 +201,7 @@ private fun FeedCard(
     even: Boolean,
     nearEnd: Boolean,
     controller: FeedController,
+    activeState: State<Map<String, DlState>>,
     videosState: State<List<DownloadedVideo>>,
     onOpen: (String) -> Unit,
     onPlay: (String) -> Unit,
@@ -210,6 +223,7 @@ private fun FeedCard(
     }
 
     val lookup = controller.lookups[item.id]
+    val dl by remember(item.id) { derivedStateOf { activeState.value[item.id] } }
     val mine by remember(item.id) {
         derivedStateOf { videosState.value.filter { it.releaseId == item.id }.sortedBy { it.name } }
     }
@@ -270,7 +284,14 @@ private fun FeedCard(
                         border = colors.fg.copy(alpha = 0.5f)
                     ) { controller.ensureLookup(item) }
                     else -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        RenameButton(mine, colors) { onRename(mine) }
+                        DownloadButton(
+                            urls = (l as? GofileLookup.Ready)?.urls,
+                            dl = dl,
+                            downloaded = mine,
+                            colors = colors,
+                            onDownload = { urls -> DownloadCenter.start(item.id, item.title, urls) },
+                            onRename = { onRename(mine) }
+                        )
                         PlayButton(mine.isNotEmpty(), colors) { onPlay(mine.first().path) }
                     }
                 }
@@ -289,7 +310,7 @@ private fun FeedCard(
             ) {
                 multi?.files?.forEach { file ->
                     key(file.id) {
-                        SubRow(file, even, videosState, onOpen, onPlay, onRename)
+                        SubRow(file, even, controller, activeState, videosState, onOpen, onPlay, onRename)
                     }
                 }
             }
@@ -433,15 +454,21 @@ private fun FilesToggle(count: Int, expanded: Boolean, colors: RowColors, onClic
 private fun SubRow(
     file: MultiFile,
     parentEven: Boolean,
+    controller: FeedController,
+    activeState: State<Map<String, DlState>>,
     videosState: State<List<DownloadedVideo>>,
     onOpen: (String) -> Unit,
     onPlay: (String) -> Unit,
     onRename: (List<DownloadedVideo>) -> Unit
 ) {
     val colors = rowColors(!parentEven)
+    val name = controller.fileNames[file.id] ?: file.name
+    val dl by remember(file.id) { derivedStateOf { activeState.value[file.id] } }
     val mine by remember(file.id) {
         derivedStateOf { videosState.value.filter { it.releaseId == file.id }.sortedBy { it.name } }
     }
+
+    LaunchedEffect(file.id) { controller.resolveName(file) }
 
     Row(
         modifier = Modifier
@@ -451,7 +478,7 @@ private fun SubRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            file.name,
+            name,
             modifier = Modifier
                 .weight(1f)
                 .padding(end = 8.dp),
@@ -470,7 +497,15 @@ private fun SubRow(
             border = colors.fg.copy(alpha = 0.4f),
             size = 38.dp
         ) { onOpen(file.url) }
-        RenameButton(mine, colors) { onRename(mine) }
+        Spacer(Modifier.width(8.dp))
+        DownloadButton(
+            urls = listOf(file.url),
+            dl = dl,
+            downloaded = mine,
+            colors = colors,
+            onDownload = { urls -> DownloadCenter.start(file.id, name, urls) },
+            onRename = { onRename(mine) }
+        )
         PlayButton(mine.isNotEmpty(), colors) { onPlay(mine.first().path) }
     }
 }

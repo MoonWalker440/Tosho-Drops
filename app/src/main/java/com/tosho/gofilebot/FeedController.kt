@@ -56,6 +56,11 @@ class FeedController(private val scope: CoroutineScope) {
     val listState = androidx.compose.foundation.lazy.LazyListState()
     val lookups = KeyedState<String, GofileLookup>()
 
+    /** Real file names read from Gofile, keyed by [MultiFile.id]. */
+    val fileNames = KeyedState<String, String>()
+    private val gofile = GofileClient.shared
+    private val nameGate = Semaphore(2)
+
     var loading by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
@@ -217,6 +222,23 @@ class FeedController(private val scope: CoroutineScope) {
             lookups.remove(item.id) // row left the screen before it finished: ask again later
             throw e
         }
+    }
+
+    /** Asks Gofile for the real file name of one file of a multi-file release. */
+    suspend fun resolveName(file: MultiFile) {
+        if (fileNames[file.id] != null) return
+        val name: String? = withContext(Dispatchers.IO) {
+            nameGate.withPermit {
+                try {
+                    gofile.listFiles(file.url).firstOrNull()?.name
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+            }
+        }
+        if (!name.isNullOrBlank()) fileNames[file.id] = name
     }
 
     private fun codeOf(url: String): String =
