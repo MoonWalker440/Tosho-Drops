@@ -145,7 +145,7 @@ fun MainScreen(dataStore: DataStoreManager) {
     // Set while a Donghua episode plays in its site's own embed player.
     var embed by remember { mutableStateOf<EmbedVideo?>(null) }
     // Set while an episode plays in Dailymotion's player (when Odysee cannot play it).
-    var page by remember { mutableStateOf<EmbedVideo?>(null) }
+    var dailymotion by remember { mutableStateOf<EmbedVideo?>(null) }
 
     BackHandler(enabled = drawerState.isOpen) {
         scope.launch { drawerState.close() }
@@ -294,12 +294,12 @@ fun MainScreen(dataStore: DataStoreManager) {
             EmbedPlayerScreen(
                 video = video,
                 onClose = { embed = null },
-                onDailymotion = { url -> embed = null; page = EmbedVideo(url, video.title, null) }
+                onDailymotion = { url -> embed = null; dailymotion = EmbedVideo(url, video.title, null) }
             )
         }
 
-        page?.let { video ->
-            PagePlayerScreen(video = video, onClose = { page = null })
+        dailymotion?.let { video ->
+            PagePlayerScreen(video = video, onClose = { dailymotion = null })
         }
     }
 }
