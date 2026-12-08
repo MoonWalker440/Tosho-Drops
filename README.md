@@ -52,11 +52,15 @@ Built with Kotlin, Jetpack Compose, and Material 3.
   - AMOLED Black and Material 3 Dark themes.
   - Choose your preferred start screen.
 
+---
+
 ## ⚠️ Notes
 
 - Donghua streaming availability depends on the availability of external video sources.
 - Some Odysee videos may not be streamable; a Dailymotion alternative is offered when available.
 - Background scanning reliability may depend on Android battery optimisation settings.
+
+---
 
 ## Install
 
@@ -67,6 +71,8 @@ Built with Kotlin, Jetpack Compose, and Material 3.
 
 Every build is signed with the same key, so new APKs install over old ones without losing data.
 
+---
+
 ## Telegram setup
 
 1. Create a bot with [@BotFather](https://t.me/BotFather) and copy its token.
@@ -75,6 +81,8 @@ Every build is signed with the same key, so new APKs install over old ones witho
 4. Tap **Scan Now** to test.
 
 Tip: in **Settings**, open battery settings and allow unrestricted battery use so background scans keep running.
+
+---
 
 ## Build from source
 
@@ -88,6 +96,8 @@ Requirements: JDK 17, Android SDK 34.
 R8 rules for the release build are in `app/proguard-rules.pro`.
 
 CI builds every push via [`.github/workflows/blank.yml`](.github/workflows/blank.yml).
+
+---
 
 ## Project layout
 
@@ -120,9 +130,13 @@ app/src/main/java/com/tosho/gofilebot/
   Tap.kt                 tap modifier with springy press animation
 ```
 
+---
+
 ## Requirements
 
 Android 8.0 (API 26) or newer.
+
+---
 
 <p align="center">
   <b>Made with ❤️ for anime enthusiasts.</b>
