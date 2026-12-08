@@ -1,22 +1,62 @@
-# Tosho Drops
+# 🌸 Tosho Drops
 
-Android app for browsing new [Animetosho](https://animetosho.net) releases, downloading them from Gofile, and posting new drops to a Telegram channel automatically.
+Your anime release hub, right in your pocket.
 
-Built with Kotlin and Jetpack Compose (Material 3).
+Tosho Drops is an Android application designed to make discovering, downloading, streaming, and sharing anime releases easier. Browse the latest uploads from "Animetosho" (https://animetosho.net/), download files through Gofile, explore Donghua episodes, and automatically share new releases to your Telegram channel.
 
-## Features
+Built with Kotlin, Jetpack Compose, and Material 3.
 
-- **Feed** – latest Animetosho uploads with search and infinite scroll. Quick links to MyAnimeList, MyDramaList and Nyaa for each title.
-- **Downloads** – grab files straight from Gofile mirrors, with a foreground download service and progress tracking.
-- **Donghua** – newest episodes from [animexin.dev](https://animexin.dev) with infinite scroll. Each row finds the English hardsub Odysee video and plays it in Odysee's own player inside the app. These videos are unlisted on Odysee and only play in its player, so they can't be downloaded. Odysee never converts about half of the episodes to a stream and those fail in its player; for them the error screen offers the episode's English hardsub Dailymotion copy (some Dailymotion copies are a few minutes shorter).
-- **Player** – built-in video player (Media3 / ExoPlayer) for downloaded files.
-- **Telegram bot** – background scanner (WorkManager) checks for new releases and posts them to your channel or chat.
-  - Block uploaders you don't want posted.
-  - Live activity log.
-  - Schedule: choose how often to check and limit posting to set hours.
-- **New release alerts** – add uploaders to a watch list in **Settings** to get a phone notification when they post something new. This works without setting up Telegram.
-- **Themes** – AMOLED black or Material 3 dark.
-- **Start screen** – open on the Feed or the Bot setup.
+---
+
+## ✨ Features
+
+### 📡 Anime Feed
+  
+  - Browse the latest Animetosho releases.
+  - Search releases with infinite scrolling.
+  - Quick links to MyAnimeList, MyDramaList, and Nyaa.
+
+### 🔖 Bookmarks
+  
+  - Save interesting releases for later.
+  - Keep your favourite releases organised and accessible.
+
+### ⬇️ Downloads
+  
+  - Download anime releases directly through Gofile.
+  - Background downloads with a foreground service.
+  - Track download progress.
+
+### 🐉 Donghua Streaming
+  
+  - Discover the latest Donghua episodes.
+  - Stream English hardsub episodes directly inside the app.
+  - Integrated Odysee player with Dailymotion fallback when available.
+
+### 🤖 Telegram Auto-Poster
+  
+  - Automatically scan for new Animetosho releases.
+  - Post new drops directly to your Telegram channel or group.
+  - Block specific uploaders.
+  - Configure scanning intervals and posting schedules.
+  - Monitor activity through the live log.
+
+### 🔔 New Release Notifications
+  
+  - Follow your favourite uploaders.
+  - Receive notifications when they publish new releases.
+  - Works independently without Telegram bot configuration.
+
+### 🎨 Personalisation
+  
+  - AMOLED Black and Material 3 Dark themes.
+  - Choose your preferred start screen.
+
+## ⚠️ Notes
+
+- Donghua streaming availability depends on the availability of external video sources.
+- Some Odysee videos may not be streamable; a Dailymotion alternative is offered when available.
+- Background scanning reliability may depend on Android battery optimisation settings.
 
 ## Install
 
@@ -83,3 +123,9 @@ app/src/main/java/com/tosho/gofilebot/
 ## Requirements
 
 Android 8.0 (API 26) or newer.
+
+<p align="center">
+  <b>Made with ❤️ for anime enthusiasts.</b>
+  <br/>
+  If you find Tosho Drops useful, consider giving the repository a ⭐!
+</p>
