@@ -143,5 +143,5 @@ Android 8.0 (API 26) or newer.
   <br/>
   If you find Tosho Drops useful, consider giving the repository a ⭐!
   <br/>
-  Join [Telegram Channel](https://t.me/+uTaQ1xL9PPxkMjA9) for new updates!!
+  Join [Telegram Channel](https://telegram.me/+uTaQ1xL9PPxkMjA9) for new updates!!
 </p>
