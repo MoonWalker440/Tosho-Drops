@@ -108,25 +108,21 @@ private const val BRIDGE_JS = """
       if (el) { el.click(); return; }
     }
   }
-  // What the page really contains, shown on screen when no video ever appears.
-  function dump() {
-    var out = [];
-    (function walk(n, d) {
-      if (d > 4 || out.length > 40) return;
-      var c = typeof n.className === 'string' && n.className.trim() ? '.' + n.className.trim().split(/\s+/).slice(0, 2).join('.') : '';
-      out.push(new Array(d + 1).join('-') + n.tagName.toLowerCase() + c);
-      for (var i = 0; i < n.children.length && i < 6; i++) walk(n.children[i], d + 1);
-    })(document.body, 0);
-    return innerWidth + 'x' + innerHeight + ' ' + out.join(' ').slice(0, 600);
-  }
+  // What Odysee's page says (e.g. "Content unavailable"), shown when no video ever appears.
+  function pageText() { return (document.body.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 200) || 'blank page'; }
   // Odysee starts at 360p. Open Settings > Quality and take the top resolution.
   // pick(label): label = a quality name, or null for the highest. Reports the list to the app.
   var qBusy = false, qStarted = false;
   function until(get, then, n) {
     var x = get();
     if (x && (!x.length || x.length > 0)) { setTimeout(function () { then(x); }, 500); return; }
-    if ((n || 0) > 40) { qBusy = false; return; }
+    if ((n || 0) > 40) { closeMenu(); qBusy = false; return; }
     setTimeout(function () { until(get, then, (n || 0) + 1); }, 300);
+  }
+  // Videos with only "Original" have no quality list: leave Odysee's menu closed, not over the video.
+  function closeMenu() {
+    var g = document.querySelector('.media-button--settings');
+    if (g && document.querySelector('.media-settings-menu__item')) g.click();
   }
   function pick(label) {
     if (qBusy) return;
@@ -159,11 +155,18 @@ private const val BRIDGE_JS = """
     });
   }
   window.__t.quality = pick;
+  // Episodes Odysee never converted play the uploaded .mp4 itself; its index sits at the end of the
+  // file and Odysee's server answers that read with 429 "Try again later". Streams play from a blob.
+  function explain(e) {
+    var raw = 'code ' + e.code + (e.message ? ': ' + e.message : '');
+    if (/^blob:/.test(v.currentSrc)) return raw;
+    return 'Odysee has no streaming copy of this episode and its server refused the original file (' + raw + ')';
+  }
   setInterval(function () {
     if (!find()) {
       misses++;
       if (misses % 4 === 1) press();
-      Tosho.state(false, 0, 0, true, misses > 40 ? 'No video on the page: ' + dump() : '');
+      Tosho.state(false, 0, 0, true, misses > 40 ? 'Odysee shows no video: ' + pageText() : '');
       return;
     }
     fit();
@@ -175,7 +178,7 @@ private const val BRIDGE_JS = """
       v.currentTime || 0,
       isFinite(v.duration) ? v.duration : 0,
       !e && (v.readyState < 3) && !v.paused || v.seeking,
-      e ? ('code ' + e.code + (e.message ? ': ' + e.message : '')) : ''
+      e ? explain(e) : ''
     );
   }, 250);
 })();
@@ -336,19 +339,26 @@ fun EmbedPlayerScreen(video: EmbedVideo, onClose: () -> Unit) {
         if (error.isNotEmpty()) {
             Column(
                 modifier = Modifier
-                    .align(Alignment.Center)
+                    .fillMaxSize()
+                    .background(Color.Black)
                     .padding(32.dp),
+                verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text("Can't play this video", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Text(error, color = Color(0xFFB0B0B8), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
-                TextButton(onClick = { error = ""; buffering = true; webView.reload() }) {
-                    Text("Retry", color = Lime, fontWeight = FontWeight.Bold)
+                Row(modifier = Modifier.padding(top = 8.dp)) {
+                    TextButton(onClick = onClose) {
+                        Text("Close", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(onClick = { error = ""; buffering = true; webView.reload() }) {
+                        Text("Retry", color = Lime, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
 
-        AnimatedVisibility(visible = controls, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(visible = controls && error.isEmpty(), enter = fadeIn(), exit = fadeOut()) {
             Box(modifier = Modifier.fillMaxSize()) {
                 // top bar
                 Row(
