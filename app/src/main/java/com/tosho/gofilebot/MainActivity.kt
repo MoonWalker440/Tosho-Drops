@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Movie
@@ -76,6 +77,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         )
         DownloadCenter.init(applicationContext)
+        BookmarkStore.init(applicationContext)
 
         // If the bot is on, make sure the next check is planned (e.g. after a phone restart).
         lifecycleScope.launch {
@@ -121,6 +123,7 @@ class MainActivity : ComponentActivity() {
 private enum class Page(val key: String, val label: String, val icon: ImageVector) {
     BOT("bot", "Tosho Bot", Icons.Rounded.SmartToy),
     FEED("feed", "Animetosho Feed", Icons.Rounded.RssFeed),
+    BOOKMARKS("bookmarks", "Bookmarks", Icons.Rounded.Bookmarks),
     DONGHUA("donghua", "Donghua", Icons.Rounded.Movie),
     SETTINGS("settings", "Settings", Icons.Rounded.Settings)
 }
@@ -268,6 +271,10 @@ fun MainScreen(dataStore: DataStoreManager) {
                         when (page) {
                             Page.BOT -> BotScreen(dataStore)
                             Page.FEED -> FeedScreen(
+                                controller = feedController,
+                                onPlay = { path -> playPath = path }
+                            )
+                            Page.BOOKMARKS -> BookmarksScreen(
                                 controller = feedController,
                                 onPlay = { path -> playPath = path }
                             )
