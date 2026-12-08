@@ -40,6 +40,7 @@ class DataStoreManager(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val DEFAULT_HOME = stringPreferencesKey("default_home")
         val DOWNLOADS = stringPreferencesKey("downloads")
+        val BOOKMARKS = stringPreferencesKey("bookmarks")
 
         val SCAN_INTERVAL_HOURS = intPreferencesKey("scan_interval_hours")
         val NOTIFY_ENABLED = booleanPreferencesKey("notify_enabled")
@@ -128,6 +129,12 @@ class DataStoreManager(private val context: Context) {
 
     suspend fun saveDownloads(entries: List<String>) {
         context.dataStore.edit { it[DOWNLOADS] = entries.joinToString("\n") }
+    }
+    suspend fun loadBookmarks(): List<String> =
+        (context.dataStore.data.first()[BOOKMARKS] ?: "").split("\n").filter { it.isNotBlank() }
+
+    suspend fun saveBookmarks(entries: List<String>) {
+        context.dataStore.edit { it[BOOKMARKS] = entries.joinToString("\n") }
     }
 
     suspend fun saveCredentials(token: String, chatId: String) {
