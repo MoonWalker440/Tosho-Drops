@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
  * it) and the quality. Odysee only serves these unlisted videos to its own player, so the app
  * plays them in that player and cannot download them.
  */
-data class DonghuaVideo(val embedUrl: String, val quality: String)
+data class DonghuaVideo(val embedUrl: String, val quality: String, val dailymotion: String?)
 
 /** Talks to animexin.dev (episode list, player box) and to Odysee (direct video link). */
 class DonghuaClient {
@@ -89,7 +89,7 @@ class DonghuaClient {
         val lbry = DonghuaParser.lbryUrlFromEmbed(embed)
             ?: throw IOException("Unknown Odysee link")
         val claim = resolveClaim(lbry)
-        return DonghuaVideo(embed, DonghuaParser.qualityLabel(claim.height))
+        return DonghuaVideo(embed, DonghuaParser.qualityLabel(claim.height), DonghuaParser.pickDailymotionEmbed(html))
     }
 
     private fun resolveClaim(lbryUrl: String): OdyseeClaim {

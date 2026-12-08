@@ -462,13 +462,12 @@ private fun SubRow(
     onRename: (List<DownloadedVideo>) -> Unit
 ) {
     val colors = rowColors(!parentEven)
-    val name = controller.fileNames[file.id] ?: file.name
+    val name = file.name
     val dl by remember(file.id) { derivedStateOf { activeState.value[file.id] } }
     val mine by remember(file.id) {
         derivedStateOf { videosState.value.filter { it.releaseId == file.id }.sortedBy { it.name } }
     }
 
-    LaunchedEffect(file.id) { controller.resolveName(file) }
 
     Row(
         modifier = Modifier

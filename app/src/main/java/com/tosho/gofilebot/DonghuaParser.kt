@@ -112,6 +112,16 @@ object DonghuaParser {
     }
 
     /**
+     * The "Hardsub English Dailymotion" player, or null when the episode has none. Odysee never
+     * converts about half of the episodes, and those do not play in its player.
+     */
+    fun pickDailymotionEmbed(html: String): String? =
+        parsePlayerOptions(html).firstOrNull {
+            it.embed?.contains("dailymotion.com", ignoreCase = true) == true &&
+                it.label.contains("english", true) && it.label.contains("hardsub", true)
+        }?.embed
+
+    /**
      * https://odysee.com/$/embed/@chan:7/name:b?r=x  ->  lbry://@chan#7/name#b
      * https://odysee.com/$/embed/name/claimid        ->  lbry://name#claimid
      */

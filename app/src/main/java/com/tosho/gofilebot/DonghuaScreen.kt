@@ -221,7 +221,7 @@ private fun DonghuaCard(
         ) { state ->
             when (state) {
                 1 -> RoundButton(Icons.Rounded.PlayArrow, "Watch", colors.btnBg, colors.btnFg) {
-                    ready?.let { onWatch(EmbedVideo(it.embedUrl, fullTitle)) }
+                    ready?.let { onWatch(EmbedVideo(it.embedUrl, fullTitle, it.dailymotion)) }
                 }
                 2 -> RoundButton(
                     Icons.Rounded.Refresh,
