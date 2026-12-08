@@ -235,15 +235,7 @@ private fun FeedCard(
             .background(colors.bg, CardShape)
             .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 12.dp)
     ) {
-        Text(
-            item.title,
-            color = colors.fg,
-            fontSize = 14.sp,
-            lineHeight = 19.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(end = 4.dp)
+        
         )
         Spacer(Modifier.height(8.dp))
         TagRow(item, info, colors) { tag -> controller.toggleTag(tag) }
