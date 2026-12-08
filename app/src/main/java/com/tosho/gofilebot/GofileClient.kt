@@ -1,10 +1,22 @@
 package com.tosho.gofilebot
 
-import okhttp3.MediaType.Companion.toMediaType
+import android.annotation.SuppressLint
+import android.content.Context
+import android.webkit.CookieManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.coroutines.resume
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -13,10 +25,13 @@ import java.util.concurrent.TimeUnit
 data class GofileFile(val name: String, val link: String, val size: Long)
 
 /**
- * Talks to the public Gofile API using a throw-away guest account:
- *  1. create a guest token
- *  2. list the files behind a gofile.io/d/xxxx page
- *  3. stream a file to disk (the token must be sent as a cookie)
+ * Gofile access the way the gofile-enhanced userscript does it: Gofile's own website code does
+ * the API work, the app only reads the result.
+ *  1. A hidden WebView opens gofile.io/d/xxxx; the site creates its guest account and sets the
+ *     accountToken cookie.
+ *  2. Folder contents come from the site's own getFolder() (js/services/contents.js), so the
+ *     website token Gofile rotates is always the current one.
+ *  3. Files are streamed with OkHttp using that cookie and the WebView's own User-Agent.
  */
 class GofileClient {
     private val client = OkHttpClient.Builder()
@@ -24,70 +39,95 @@ class GofileClient {
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
 
-    /** Lookups give up after 15 s in total, so an unreachable Gofile fails fast. */
-    private val api = client.newBuilder().callTimeout(15, TimeUnit.SECONDS).build()
-
+    private var app: Context? = null
+    /** One page at a time: every listing runs in the same Gofile tab. */
+    private val site = Mutex()
+    /** Main thread only. */
+    private var web: WebView? = null
     @Volatile
-    private var guestToken: String? = null
+    private var userAgent: String? = null
 
-    fun token(force: Boolean = false): String {
-        val current = guestToken
-        if (!force && current != null) return current
-
-        val req = Request.Builder()
-            .url("https://api.gofile.io/accounts")
-            .header("User-Agent", UA)
-            .post("{}".toRequestBody("application/json".toMediaType()))
-            .build()
-        api.newCall(req).execute().use { resp ->
-            val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) throw IOException(httpError("Gofile account error", resp.code, resp.header("Retry-After"), body))
-            val t = JSONObject(body).optJSONObject("data")?.optString("token").orEmpty()
-            if (t.isBlank()) throw IOException("Gofile did not return a token")
-            guestToken = t
-            return t
-        }
+    fun init(context: Context) {
+        app = context.applicationContext
     }
 
-    /** Lists every file behind one gofile.io/d/xxxx link. */
-    fun listFiles(pageUrl: String): List<GofileFile> {
+    /** The guest account Gofile's page created (sent as a cookie when downloading). */
+    fun token(): String = cookieToken() ?: throw IOException("Gofile has not opened a session yet")
+
+    /** Lists every file behind one gofile.io/d/xxxx link, using Gofile's own page code. */
+    suspend fun listFiles(pageUrl: String): List<GofileFile> {
         val id = pageUrl.substringAfter("/d/").substringBefore('?').substringBefore('#').trim('/')
         if (id.isBlank()) throw IOException("Bad Gofile link")
 
-        var last: IOException? = null
-        for (attempt in 0..1) {
-            try {
-                val tok = token(force = attempt > 0)
-                val req = Request.Builder()
-                    .url("https://api.gofile.io/contents/" + id + "?wt=" + WEBSITE_TOKEN)
-                    .header("Authorization", "Bearer " + tok)
-                    .header("X-Website-Token", WEBSITE_TOKEN)
-                    .header("User-Agent", UA)
-                    .build()
-                api.newCall(req).execute().use { resp ->
-                    val body = resp.body?.string().orEmpty()
-                    if (resp.code == 429) throw RateLimited(httpError("Gofile error", resp.code, resp.header("Retry-After"), body))
-                    if (!resp.isSuccessful) throw IOException(httpError("Gofile error", resp.code, resp.header("Retry-After"), body))
-                    val json = JSONObject(body)
-                    if (json.optString("status") != "ok") {
-                        throw IOException("Gofile says: " + json.optString("status"))
-                    }
-                    val out = ArrayList<GofileFile>()
-                    collect(json.getJSONObject("data"), out)
-                    return out
-                }
-            } catch (e: RateLimited) {
-                throw e // asking again right away (with a new guest account) only makes it worse
-            } catch (e: java.io.InterruptedIOException) {
-                throw e // timed out: Gofile is not reachable, a second try would only double the wait
-            } catch (e: java.net.ConnectException) {
-                throw e
-            } catch (e: IOException) {
-                last = e
+        val raw = site.withLock {
+            // withTimeoutOrNull: a timeout must surface as an error, not as a silent cancellation.
+            withTimeoutOrNull(PAGE_TIMEOUT_MS) { withContext(Dispatchers.Main) { fetchFolder(id) } }
+        } ?: throw IOException("Gofile did not answer in " + PAGE_TIMEOUT_MS / 1000 + " s")
+
+        val json = JSONObject(raw)
+        val status = json.optString("status", "ok")
+        if (status != "ok") {
+            throw IOException("Gofile says: " + status + json.optString("message").let { if (it.isNotBlank()) " (" + it + ")" else "" })
+        }
+        val data = json.optJSONObject("data") ?: throw IOException("Gofile sent no folder data")
+        val out = ArrayList<GofileFile>()
+        collect(data, out)
+        return out
+    }
+
+    /** Main thread. Opens Gofile once, then asks its own getFolder() for [id]. */
+    private suspend fun fetchFolder(id: String): String {
+        val w = web ?: openSite(id)
+        val token = awaitToken()
+        val key = "__toshoFolder" + System.nanoTime()
+        w.evaluateJavascript(
+            "(function(){import('/js/services/contents.js')" +
+                ".then(function(m){return m.getFolder(" + JSONObject.quote(token) + "," + JSONObject.quote(id) + ",{});})" +
+                ".then(function(r){window." + key + "=JSON.stringify(r);})" +
+                ".catch(function(e){window." + key + "=JSON.stringify({status:'error-page',message:String(e)});});})();",
+            null
+        )
+        while (true) {
+            delay(200)
+            val v = eval(w, "window." + key + "===undefined?null:window." + key)
+            if (v != "null") {
+                eval(w, "delete window." + key)
+                return JSONArray("[" + v + "]").getString(0)
             }
         }
-        throw last ?: IOException("Gofile request failed")
     }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun openSite(id: String): WebView {
+        val context = app ?: throw IllegalStateException("GofileClient.init() was not called")
+        val w = WebView(context)
+        w.settings.javaScriptEnabled = true
+        w.settings.domStorageEnabled = true
+        w.webViewClient = WebViewClient()
+        userAgent = w.settings.userAgentString
+        w.loadUrl("https://gofile.io/d/" + id)
+        web = w
+        return w
+    }
+
+    /** Waits until Gofile's page has set its guest account cookie. */
+    private suspend fun awaitToken(): String {
+        while (true) {
+            cookieToken()?.let { return it }
+            delay(250)
+        }
+    }
+
+    private fun cookieToken(): String? =
+        CookieManager.getInstance().getCookie("https://gofile.io")
+            ?.split(';')
+            ?.map { it.trim() }
+            ?.firstOrNull { it.startsWith("accountToken=") }
+            ?.substringAfter('=')
+            ?.takeIf { it.isNotBlank() }
+
+    private suspend fun eval(w: WebView, js: String): String =
+        suspendCancellableCoroutine { cont -> w.evaluateJavascript(js) { cont.resume(it ?: "null") } }
 
     private fun collect(node: JSONObject, out: MutableList<GofileFile>) {
         if (node.optString("type") == "file") {
@@ -114,7 +154,7 @@ class GofileClient {
         val builder = Request.Builder()
             .url(file.link)
             .header("Cookie", "accountToken=" + token)
-            .header("User-Agent", UA)
+            .header("User-Agent", userAgent ?: throw IOException("Gofile has not opened a session yet"))
             .header("Referer", "https://gofile.io/")
         if (existing > 0) builder.header("Range", "bytes=" + existing + "-")
 
@@ -150,24 +190,10 @@ class GofileClient {
         }
     }
 
-    /** "Gofile error 429 (retry in 60s): {"status":"error-rateLimit"...}" - the server's own words. */
-    private fun httpError(what: String, code: Int, retryAfter: String?, body: String): String =
-        what + " " + code + (if (retryAfter != null) " (retry in " + retryAfter + "s)" else "") +
-            (if (body.isNotBlank()) ": " + body.take(160) else "")
-
-    private class RateLimited(message: String) : IOException(message)
-
     companion object {
-        /** One guest account for the whole app (Feed names and Downloads share it). */
+        /** One Gofile session for the whole app (Feed names and Downloads share it). */
         val shared = GofileClient()
 
-        private const val UA ="Mozilla/5.0 (Android 14; Mobile) ToshoDrops/1.0"
-
-        /**
-         * Gofile asks website clients to send this value. It is the one piece of this
-         * file that Gofile can rotate; if downloads suddenly start failing with 4xx
-         * errors, update it here.
-         */
-        private const val WEBSITE_TOKEN = "4fd6sg89d7s6"
+        private const val PAGE_TIMEOUT_MS = 30_000L
     }
 }

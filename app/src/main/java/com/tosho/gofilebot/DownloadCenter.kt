@@ -63,6 +63,7 @@ object DownloadCenter {
         if (store != null) return
         val app = context.applicationContext
         appContext = app
+        GofileClient.shared.init(app)
         val ds = DataStoreManager(app)
         store = ds
         val base = app.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: app.filesDir
