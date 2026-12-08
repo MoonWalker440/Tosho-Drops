@@ -68,7 +68,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
 
 /** A video that only plays in its site's own embed player (Odysee for the Donghua page). */
-data class EmbedVideo(val url: String, val title: String)
+data class EmbedVideo(val url: String, val title: String, val dailymotion: String?)
 
 /**
  * Runs inside Odysee's embed page. It leaves the page's own <video> element playing (Odysee only
@@ -201,7 +201,7 @@ private fun clock(seconds: Float): String {
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @Composable
-fun EmbedPlayerScreen(video: EmbedVideo, onClose: () -> Unit) {
+fun EmbedPlayerScreen(video: EmbedVideo, onClose: () -> Unit, onDailymotion: (String) -> Unit) {
     val context = LocalContext.current
     val activity = context as? Activity
 
@@ -353,6 +353,11 @@ fun EmbedPlayerScreen(video: EmbedVideo, onClose: () -> Unit) {
                     }
                     TextButton(onClick = { error = ""; buffering = true; webView.reload() }) {
                         Text("Retry", color = Lime, fontWeight = FontWeight.Bold)
+                    }
+                }
+                video.dailymotion?.let { dm ->
+                    TextButton(onClick = { onDailymotion(dm) }) {
+                        Text("Watch on Dailymotion instead", color = Lime, fontWeight = FontWeight.Bold)
                     }
                 }
             }
