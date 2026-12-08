@@ -2,7 +2,7 @@
 
 > ## *Your anime release hub, right in your pocket.*
 
-Tosho Drops is an Android application designed to make discovering, downloading, streaming, and sharing anime releases easier. Browse the latest uploads from "[Animetosho] (https://animetosho.net/)", download files through Gofile, explore Donghua episodes, and automatically share new releases to your Telegram channel.
+Tosho Drops is an Android application designed to make discovering, downloading, streaming, and sharing anime releases easier. Browse the latest uploads from [Animetosho](https://animetosho.net/), download files through Gofile, explore Donghua episodes, and automatically share new releases to your Telegram channel.
 
 Built with Kotlin, Jetpack Compose, and Material 3.
 
