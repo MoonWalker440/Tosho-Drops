@@ -190,7 +190,7 @@ fun FeedScreen(controller: FeedController, onPlay: (String) -> Unit) {
 
 /**
  * One release card:
- *   title (full width)
+ *   title (full width) + bookmark
  *   #uploader #1080p #x265 · 1.18 GB
  *   [Tosho] [Nyaa] [MAL] [Gofile]          (download) (play)
  * Multi-file releases get a "N files" toggle that unfolds one row per file.
@@ -235,8 +235,21 @@ private fun FeedCard(
             .background(colors.bg, CardShape)
             .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 12.dp)
     ) {
-        
-        )
+        Row(verticalAlignment = Alignment.Top) {
+            Text(
+                item.title,
+                color = colors.fg,
+                fontSize = 14.sp,
+                lineHeight = 19.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 4.dp)
+            )
+            BookmarkButton(item, colors)
+        }
         Spacer(Modifier.height(8.dp))
         TagRow(item, info, colors) { tag -> controller.toggleTag(tag) }
         Spacer(Modifier.height(12.dp))
@@ -389,167 +402,3 @@ private fun LinkRow(
         AnimatedVisibility(
             visible = ready != null,
             enter = expandHorizontally() + fadeIn() + scaleIn(initialScale = 0.6f),
-            exit = fadeOut()
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .tap { ready?.let { onOpen(it.urls.first()) } }
-                    .background(colors.btnBg, RoundedCornerShape(50))
-                    .padding(horizontal = 9.dp, vertical = 5.dp)
-            ) {
-                Icon(Icons.Rounded.Link, contentDescription = null, tint = colors.btnFg, modifier = Modifier.size(13.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    if (ready != null && ready.urls.size > 1) "Gofile ×" + ready.urls.size else "Gofile",
-                    color = colors.btnFg,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun FilesToggle(count: Int, expanded: Boolean, colors: RowColors, onClick: () -> Unit) {
-    val turn by animateFloatAsState(if (expanded) 180f else 0f, spring(dampingRatio = 0.6f), label = "chevron")
-    Row(
-        modifier = Modifier
-            .tap(onClick = onClick)
-            .background(colors.btnBg, RoundedCornerShape(50))
-            .padding(start = 14.dp, end = 10.dp, top = 11.dp, bottom = 11.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            count.toString() + " files",
-            color = colors.btnFg,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1
-        )
-        Spacer(Modifier.width(4.dp))
-        Icon(
-            Icons.Rounded.ExpandMore,
-            contentDescription = if (expanded) "Hide files" else "Show files",
-            tint = colors.btnFg,
-            modifier = Modifier
-                .size(18.dp)
-                .graphicsLayer { rotationZ = turn }
-        )
-    }
-}
-
-/** One file of an expanded multi-file release, in the opposite colour of its card. */
-@Composable
-private fun SubRow(
-    file: MultiFile,
-    parentEven: Boolean,
-    controller: FeedController,
-    activeState: State<Map<String, DlState>>,
-    videosState: State<List<DownloadedVideo>>,
-    onOpen: (String) -> Unit,
-    onPlay: (String) -> Unit,
-    onRename: (List<DownloadedVideo>) -> Unit
-) {
-    val colors = rowColors(!parentEven)
-    val name = file.name
-    val dl by remember(file.id) { derivedStateOf { activeState.value[file.id] } }
-    val mine by remember(file.id) {
-        derivedStateOf { videosState.value.filter { it.releaseId == file.id }.sortedBy { it.name } }
-    }
-
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(colors.bg, RoundedCornerShape(16.dp))
-            .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            name,
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = 8.dp),
-            color = colors.fg,
-            fontSize = 12.sp,
-            lineHeight = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis
-        )
-        RoundButton(
-            Icons.Rounded.Link,
-            "Gofile link",
-            Color.Transparent,
-            colors.fg,
-            border = colors.fg.copy(alpha = 0.4f),
-            size = 38.dp
-        ) { onOpen(file.url) }
-        Spacer(Modifier.width(8.dp))
-        DownloadButton(
-            urls = listOf(file.url),
-            dl = dl,
-            downloaded = mine,
-            colors = colors,
-            onDownload = { urls -> DownloadCenter.start(file.id, name, urls) },
-            onRename = { onRename(mine) }
-        )
-        PlayButton(mine.isNotEmpty(), colors) { onPlay(mine.first().path) }
-    }
-}
-
-@Composable
-private fun SearchBar(controller: FeedController) {
-    val focus = remember { FocusRequester() }
-    val primary = MaterialTheme.colorScheme.primary
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(
-            value = controller.query,
-            onValueChange = { controller.updateQuery(it) },
-            placeholder = { Text("Search titles or #hashtags", fontSize = 14.sp) },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = primary) },
-            trailingIcon = {
-                IconButton(onClick = { controller.closeSearch() }) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close search", tint = primary)
-                }
-            },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { controller.updateQuery(controller.query) }),
-            shape = RoundedCornerShape(50),
-            modifier = Modifier
-                .fillMaxWidth()
-                .focusRequester(focus)
-        )
-
-        // Quick hashtags from the releases on screen. Tap to add / remove.
-        val chosen = TitleParser.searchTokens(controller.query)
-        val tags = controller.suggestions()
-        if (tags.isNotEmpty()) {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                tags.forEach { tag ->
-                    val on = chosen.contains(tag.trimStart('#').lowercase())
-                    Text(
-                        tag,
-                        color = if (on) Color.Black else primary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        modifier = Modifier
-                            .tap { controller.toggleTag(tag) }
-                            .background(if (on) primary else MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(50))
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
-                }
-            }
-        }
-    }
-}
