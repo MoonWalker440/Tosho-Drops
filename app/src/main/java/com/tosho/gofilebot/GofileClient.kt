@@ -46,6 +46,9 @@ class GofileClient {
     private var web: WebView? = null
     @Volatile
     private var userAgent: String? = null
+    /** After Gofile refuses (rate limit / block), no Gofile request at all until this time. */
+    @Volatile
+    private var quietUntil = 0L
 
     fun init(context: Context) {
         app = context.applicationContext
@@ -58,6 +61,7 @@ class GofileClient {
     suspend fun listFiles(pageUrl: String): List<GofileFile> {
         val id = pageUrl.substringAfter("/d/").substringBefore('?').substringBefore('#').trim('/')
         if (id.isBlank()) throw IOException("Bad Gofile link")
+        checkNotQuiet()
 
         val raw = site.withLock {
             // withTimeoutOrNull: a timeout must surface as an error, not as a silent cancellation.
@@ -66,6 +70,7 @@ class GofileClient {
 
         val json = JSONObject(raw)
         val status = json.optString("status", "ok")
+        if (status == "error-rateLimit") refused("Gofile says: error-rateLimit")
         if (status != "ok") {
             throw IOException("Gofile says: " + status + json.optString("message").let { if (it.isNotBlank()) " (" + it + ")" else "" })
         }
@@ -150,6 +155,7 @@ class GofileClient {
      * transfer resumes from where it stopped. [onBytes] gets the running total.
      */
     fun download(file: GofileFile, dest: File, token: String, onBytes: (Long) -> Unit) {
+        checkNotQuiet()
         val existing = if (dest.exists()) dest.length() else 0L
         val builder = Request.Builder()
             .url(file.link)
@@ -164,7 +170,8 @@ class GofileClient {
                 onBytes(existing)
                 return
             }
-            if (!resp.isSuccessful) throw IOException("Download failed (" + resp.code + ")")
+            if (resp.code == 403 || resp.code == 429) refused("Gofile refused the download (HTTP " + resp.code + ")")
+            if (!resp.isSuccessful) throw Refused("Download failed (HTTP " + resp.code + ")")
             val body = resp.body ?: throw IOException("Empty download")
             val resumed = resp.code == 206
             var total = if (resumed) existing else 0L
@@ -190,10 +197,27 @@ class GofileClient {
         }
     }
 
+    private fun checkNotQuiet() {
+        val wait = quietUntil - System.currentTimeMillis()
+        if (wait > 0) {
+            throw Refused("Gofile asked us to slow down. Try again in " + (wait / 60_000 + 1) + " min")
+        }
+    }
+
+    /** Gofile said stop: go quiet for [QUIET_MS] so the app never keeps knocking. */
+    private fun refused(message: String): Nothing {
+        quietUntil = System.currentTimeMillis() + QUIET_MS
+        throw Refused(message + ". Pausing Gofile for " + QUIET_MS / 60_000 + " min")
+    }
+
+    /** The server answered and said no: retrying would only repeat the same request. */
+    class Refused(message: String) : IOException(message)
+
     companion object {
         /** One Gofile session for the whole app (Feed names and Downloads share it). */
         val shared = GofileClient()
 
         private const val PAGE_TIMEOUT_MS = 30_000L
+        private const val QUIET_MS = 15 * 60_000L
     }
 }

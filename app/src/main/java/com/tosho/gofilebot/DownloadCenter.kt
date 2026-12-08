@@ -99,7 +99,8 @@ object DownloadCenter {
                     val target = uniqueFile(dir, safeName(file.name))
                     val partial = File(dir, target.name + ".part")
                     val doneBefore = finishedBytes
-                    // Network hiccups: retry and resume from the partial file.
+                    // A dropped connection: retry and resume from the partial file. A refusal from
+                    // Gofile is final: asking again is exactly what gets an IP blocked.
                     var attempt = 0
                     while (true) {
                         try {
@@ -108,10 +109,12 @@ object DownloadCenter {
                                 setState(releaseId, DlState.Running(p, index + 1, chosen.size))
                             }
                             break
+                        } catch (e: GofileClient.Refused) {
+                            throw e
                         } catch (e: IOException) {
                             attempt++
                             if (attempt >= MAX_RETRIES) throw e
-                            delay(3000L * attempt)
+                            delay(5000L * attempt)
                         }
                     }
                     if (!partial.renameTo(target)) throw IOException("Could not save the file")
@@ -164,7 +167,7 @@ object DownloadCenter {
         }
     }
 
-    private const val MAX_RETRIES = 6
+    private const val MAX_RETRIES = 3
 
     private fun setState(id: String, state: DlState) {
         _active.update { it + (id to state) }
