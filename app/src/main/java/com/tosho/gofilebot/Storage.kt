@@ -103,6 +103,24 @@ object Storage {
         throw IOException("Public storage needs Android 10 or newer")
     }
 
+    /** Copies a saved file (path or content address) into a chosen folder. Returns the new path and name. */
+    fun copyToTree(context: Context, path: String, treeUri: String, displayName: String): Pair<String, String> {
+        val resolver = context.contentResolver
+        val tree = Uri.parse(treeUri)
+        val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        val doc = DocumentsContract.createDocument(resolver, parent, mimeOf(displayName), displayName)
+            ?: throw IOException("Could not create the file in the chosen folder")
+        try {
+            val input = if (isContent(path)) resolver.openInputStream(Uri.parse(path)) else File(path).inputStream()
+            val out = resolver.openOutputStream(doc, "w") ?: throw IOException("Could not open the destination")
+            (input ?: throw IOException("Could not read the file")).use { i -> out.use { o -> i.copyTo(o, 256 * 1024) } }
+        } catch (e: Exception) {
+            try { DocumentsContract.deleteDocument(resolver, doc) } catch (_: Exception) { }
+            throw if (e is IOException) e else IOException(e.localizedMessage ?: "Move failed")
+        }
+        return doc.toString() to (nameOf(context, doc.toString()) ?: displayName)
+    }
+
     private fun copyTo(context: Context, source: File, dest: Uri) {
         val out = context.contentResolver.openOutputStream(dest, "w") ?: throw IOException("Could not open the destination")
         out.use { o -> source.inputStream().use { it.copyTo(o, 256 * 1024) } }
