@@ -8,6 +8,8 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -40,7 +42,8 @@ data class DownloadedVideo(
     val title: String,
     val path: String,
     val savedAt: Long = 0L,
-    val fileName: String = ""
+    val fileName: String = "",
+    val size: Long = 0L
 ) {
     val name: String
         get() = when {
@@ -79,6 +82,45 @@ object DownloadCenter {
     private var folder: File? = null
     private var incoming: File? = null
     private var loadJob: Job? = null
+    private val jobs = HashMap<String, Job>()
+
+    /** Stops one download (and throws its unfinished temp file away). */
+    fun cancel(id: String) {
+        synchronized(jobs) { jobs[id] }?.cancel()
+    }
+
+    /** Stops every running download. */
+    fun cancelAll() {
+        synchronized(jobs) { jobs.values.toList() }.forEach { it.cancel() }
+    }
+
+    private fun track(id: String, job: Job) {
+        synchronized(jobs) { jobs[id] = job }
+        job.invokeOnCompletion { synchronized(jobs) { if (jobs[id] === job) jobs.remove(id) } }
+    }
+
+    private fun dropPartials(prefix: String) {
+        try {
+            incoming?.listFiles()?.filter { it.name.startsWith(prefix) }?.forEach { it.delete() }
+        } catch (e: Exception) {
+        }
+    }
+
+    /** Deletes saved files from the phone and from the list. Returns how many were removed. */
+    suspend fun deleteFiles(paths: Set<String>): Int {
+        val app = appContext ?: return 0
+        if (paths.isEmpty()) return 0
+        return withContext(Dispatchers.IO) {
+            var n = 0
+            for (p in paths) {
+                // A file that is already gone still leaves the list.
+                if (Storage.delete(app, p) || !Storage.exists(app, p)) n++
+            }
+            _videos.update { list -> list.filter { it.path !in paths } }
+            persist()
+            n
+        }
+    }
     private var appContext: Context? = null
 
     private val videoExtensions = setOf("mkv", "mp4", "m4v", "webm", "avi", "mov", "ts", "flv")
@@ -135,7 +177,8 @@ object DownloadCenter {
 
         setState(releaseId, DlState.Resolving)
         startService()
-        scope.launch {
+        val job = scope.launch {
+            val self = coroutineContext[Job]
             try {
                 val all = ArrayList<GofileFile>()
                 for (url in gofileUrls) all.addAll(gofile.listFiles(url))
@@ -157,6 +200,7 @@ object DownloadCenter {
                     while (true) {
                         try {
                             gofile.download(file, partial, token) { bytes ->
+                                self?.ensureActive()
                                 val p = ((doneBefore + bytes).toFloat() / totalSize).coerceIn(0f, 1f)
                                 setState(releaseId, DlState.Running(p, index + 1, chosen.size))
                             }
@@ -171,12 +215,15 @@ object DownloadCenter {
                     }
                     finishedBytes += file.size
                     setState(releaseId, DlState.Resolving)
+                    val bytes = partial.length()
                     val saved = save(partial, cleanName)
-                    _videos.update { listOf(DownloadedVideo(releaseId, title, saved.first, System.currentTimeMillis(), saved.second)) + it }
+                    _videos.update { listOf(DownloadedVideo(releaseId, title, saved.first, System.currentTimeMillis(), saved.second, bytes)) + it }
                     persist()
                 }
                 clearState(releaseId)
             } catch (e: CancellationException) {
+                clearState(releaseId)
+                dropPartials(releaseId.replace(Regex("[^A-Za-z0-9]"), "_") + "_")
                 throw e
             } catch (e: Exception) {
                 val msg = when (e) {
@@ -188,6 +235,7 @@ object DownloadCenter {
                 _failures.tryEmit(DownloadFailure(msg, gofileUrls.first()))
             }
         }
+        track(releaseId, job)
     }
 
     /** Browser download: [url] is a direct file link (with the page's cookies and agent). */
@@ -198,7 +246,8 @@ object DownloadCenter {
         val name = safeName(fileName).ifBlank { "download" }
         setState(key, DlState.Resolving)
         startService()
-        scope.launch {
+        val job = scope.launch {
+            val self = coroutineContext[Job]
             val partial = File(dir, "web_" + Integer.toHexString(url.hashCode()) + ".part")
             try {
                 val client = OkHttpClient.Builder()
@@ -219,6 +268,7 @@ object DownloadCenter {
                             val buf = ByteArray(128 * 1024)
                             var lastEmit = 0L
                             while (true) {
+                                self?.ensureActive()
                                 val n = input.read(buf)
                                 if (n < 0) break
                                 out.write(buf, 0, n)
@@ -237,11 +287,14 @@ object DownloadCenter {
                     val ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
                     if (ext != null) "$name.$ext" else name
                 } else name
+                val bytes = partial.length()
                 val saved = save(partial, finalName)
-                _videos.update { listOf(DownloadedVideo(key, finalName, saved.first, System.currentTimeMillis(), saved.second)) + it }
+                _videos.update { listOf(DownloadedVideo(key, finalName, saved.first, System.currentTimeMillis(), saved.second, bytes)) + it }
                 persist()
                 clearState(key)
             } catch (e: CancellationException) {
+                partial.delete()
+                clearState(key)
                 throw e
             } catch (e: Exception) {
                 partial.delete()
@@ -249,6 +302,7 @@ object DownloadCenter {
                 _failures.tryEmit(DownloadFailure(e.localizedMessage ?: "Download failed", ""))
             }
         }
+        track(key, job)
     }
 
     /** Moves a finished temp file to the chosen place. Falls back to the app folder on failure. */
@@ -321,14 +375,14 @@ object DownloadCenter {
     }
 
     private fun encode(v: DownloadedVideo) =
-        listOf(v.releaseId, v.path, v.title.replace('\t', ' '), v.savedAt.toString(), v.fileName.replace('\t', ' '))
+        listOf(v.releaseId, v.path, v.title.replace('\t', ' '), v.savedAt.toString(), v.fileName.replace('\t', ' '), v.size.toString())
             .joinToString("\t")
 
     private fun decode(line: String): DownloadedVideo? {
         val parts = line.split("\t")
         if (parts.size < 3) return null
         val savedAt = parts.getOrNull(3)?.toLongOrNull() ?: System.currentTimeMillis()
-        return DownloadedVideo(parts[0], parts[2], parts[1], savedAt, parts.getOrNull(4) ?: "")
+        return DownloadedVideo(parts[0], parts[2], parts[1], savedAt, parts.getOrNull(4) ?: "", parts.getOrNull(5)?.toLongOrNull() ?: 0L)
     }
 
     private fun safeName(name: String): String =
