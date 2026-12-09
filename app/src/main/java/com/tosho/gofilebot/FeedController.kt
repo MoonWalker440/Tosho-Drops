@@ -87,8 +87,26 @@ class FeedController(private val scope: CoroutineScope) {
 
     fun closeSearch() {
         searchOpen = false
+        resFilter = ""
+        dualOnly = false
+        gofileOnly = false
         updateQuery("")
     }
+
+    // ---- Quick filters shown under the search bar
+    /** "" = any, else "4K", "1080p", "720p" or "480p". */
+    var resFilter by mutableStateOf("")
+        private set
+    var dualOnly by mutableStateOf(false)
+        private set
+    var gofileOnly by mutableStateOf(false)
+        private set
+
+    val filtersActive: Boolean get() = resFilter.isNotEmpty() || dualOnly || gofileOnly
+
+    fun setResFilter(v: String) { resFilter = if (resFilter == v) "" else v; searchPages = 0 }
+    fun toggleDual() { dualOnly = !dualOnly; searchPages = 0 }
+    fun toggleGofile() { gofileOnly = !gofileOnly; searchPages = 0 }
 
     /** Words (not #tags) go to AnimeTosho's own search; #tags and 1080p-style words filter locally. */
     fun updateQuery(q: String) {
@@ -125,16 +143,31 @@ class FeedController(private val scope: CoroutineScope) {
     /** Items that match every word typed in the search bar. */
     fun visible(): List<FeedItem> {
         val tokens = TitleParser.searchTokens(query)
-        if (tokens.isEmpty()) return items
+        val hidden = Rules.ignored
+        if (tokens.isEmpty() && !filtersActive && hidden.isEmpty()) return items
+        val res = resFilter
+        val dual = dualOnly
+        val ddlOnly = gofileOnly
         return items.filter { item ->
-            val text = searchText(item)
-            tokens.all { text.contains(it) }
+            if (hidden.isNotEmpty() && Rules.isIgnored(item.uploader)) return@filter false
+            if (tokens.isNotEmpty()) {
+                val text = searchText(item)
+                if (!tokens.all { text.contains(it) }) return@filter false
+            }
+            if (res.isNotEmpty() || dual) {
+                val tags = info(item).tags
+                if (res.isNotEmpty() && tags.none { it.kind == TagKind.RESOLUTION && it.text.trimStart('#').equals(res, true) }) return@filter false
+                if (dual && tags.none { it.kind == TagKind.DUAL }) return@filter false
+            }
+            // Releases whose Gofile lookup says "no link" are hidden; ones not looked up yet stay.
+            if (ddlOnly && lookups[item.id] is GofileLookup.None) return@filter false
+            true
         }
     }
 
     /** True while a search is active but few rows matched, so more pages should be read. */
     fun wantsMoreForSearch(shown: Int): Boolean =
-        TitleParser.searchTokens(query).isNotEmpty() && shown < 15 && searchPages < 12
+        (TitleParser.searchTokens(query).isNotEmpty() || filtersActive) && shown < 15 && searchPages < 12
 
     /** Most common uploaders / quality tags among the loaded rows, shown as quick hashtags. */
     fun suggestions(): List<String> {
