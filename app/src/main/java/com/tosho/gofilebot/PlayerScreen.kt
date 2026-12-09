@@ -1,6 +1,10 @@
 package com.tosho.gofilebot
 
 import android.app.Activity
+import android.app.PictureInPictureParams
+import android.content.Context
+import android.media.AudioManager
+import android.util.Rational
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.net.Uri
@@ -12,6 +16,14 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.SideEffect
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,7 +73,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
@@ -99,6 +114,15 @@ fun PlayerScreen(
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)))
             .build()
+            .also { exo ->
+                // Start with the subtitle / audio language chosen last time.
+                var b = exo.trackSelectionParameters.buildUpon()
+                val sub = PlaybackStore.subLang
+                if (sub == "off") b = b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                else if (sub.isNotBlank()) b = b.setPreferredTextLanguage(sub)
+                if (PlaybackStore.audioLang.isNotBlank()) b = b.setPreferredAudioLanguage(PlaybackStore.audioLang)
+                exo.trackSelectionParameters = b.build()
+            }
     }
     var isPlaying by remember { mutableStateOf(true) }
     var position by remember { mutableLongStateOf(0L) }
@@ -107,6 +131,11 @@ fun PlayerScreen(
     var dragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableFloatStateOf(0f) }
     var error by remember { mutableStateOf<String?>(null) }
+    var tracks by remember { mutableStateOf(Tracks.EMPTY) }
+    var showTracks by remember { mutableStateOf(false) }
+    var hud by remember { mutableStateOf<String?>(null) }
+    var boosted by remember { mutableStateOf(false) }
+    val inPip = Pip.inPip
 
     val hasMany = list.size > 1
 
@@ -118,7 +147,16 @@ fun PlayerScreen(
 
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) duration = player.duration.coerceAtLeast(0L)
-                if (state == Player.STATE_ENDED && index < list.size - 1) index++
+                if (state == Player.STATE_ENDED) {
+                    // Finished: remember it so the file is marked watched and starts over next time.
+                    val d = player.duration.coerceAtLeast(0L)
+                    PlaybackStore.save(list[index].name, d, d)
+                    if (index < list.size - 1) index++
+                }
+            }
+
+            override fun onTracksChanged(t: Tracks) {
+                tracks = t
             }
 
             override fun onPlayerError(e: PlaybackException) {
@@ -129,7 +167,11 @@ fun PlayerScreen(
         }
         player.addListener(listener)
         activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        Pip.playerActive = true
         onDispose {
+            Pip.playerActive = false
+            Pip.playing = false
+            PlaybackStore.save(list[index].name, player.currentPosition, player.duration.coerceAtLeast(0L))
             player.removeListener(listener)
             player.release()
             activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -137,13 +179,31 @@ fun PlayerScreen(
         }
     }
 
+    SideEffect { Pip.playing = isPlaying }
+
     LaunchedEffect(index) {
         error = null
-        position = 0L
         val source = list[index].path
-        player.setMediaItem(MediaItem.fromUri(Storage.uriOf(source)))
+        val resume = PlaybackStore.resumeFor(list[index].name)
+        position = resume
+        player.setMediaItem(MediaItem.fromUri(Storage.uriOf(source)), resume)
         player.prepare()
         player.playWhenReady = true
+        // Save the position every few seconds, so closing the app never loses it.
+        while (true) {
+            delay(5000)
+            val d = player.duration.coerceAtLeast(0L)
+            if (d > 0 && player.playbackState != Player.STATE_ENDED) {
+                PlaybackStore.save(list[index].name, player.currentPosition, d)
+            }
+        }
+    }
+
+    LaunchedEffect(hud) {
+        if (hud != null) {
+            delay(900)
+            hud = null
+        }
     }
 
     LaunchedEffect(player) {
@@ -195,10 +255,85 @@ fun PlayerScreen(
                         onTap = { controlsVisible = !controlsVisible },
                         onDoubleTap = { offset ->
                             if (offset.x < size.width / 2) seekBy(-10_000L) else seekBy(10_000L)
+                        },
+                        // Hold to play at double speed; let go to return to normal.
+                        onLongPress = {
+                            player.setPlaybackSpeed(2f)
+                            boosted = true
+                        },
+                        onPress = {
+                            tryAwaitRelease()
+                            if (boosted) {
+                                player.setPlaybackSpeed(1f)
+                                boosted = false
+                            }
+                        }
+                    )
+                }
+                .pointerInput(Unit) {
+                    // Swipe up/down: left half = brightness, right half = volume.
+                    val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    var leftSide = true
+                    var bright = 0.5f
+                    var vol = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { offset ->
+                            leftSide = offset.x < size.width / 2
+                            val cur = activity?.window?.attributes?.screenBrightness ?: -1f
+                            bright = if (cur < 0f) 0.5f else cur
+                            vol = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()
+                        },
+                        onVerticalDrag = { _, dy ->
+                            val delta = -dy / size.height
+                            if (leftSide) {
+                                bright = (bright + delta * 1.2f).coerceIn(0.02f, 1f)
+                                activity?.window?.let { w ->
+                                    val lp = w.attributes
+                                    lp.screenBrightness = bright
+                                    w.attributes = lp
+                                }
+                                hud = "Brightness " + (bright * 100).toInt() + "%"
+                            } else {
+                                val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                                vol = (vol + delta * max * 1.2f).coerceIn(0f, max.toFloat())
+                                audio.setStreamVolume(AudioManager.STREAM_MUSIC, vol.toInt(), 0)
+                                hud = "Volume " + vol.toInt() + " / " + max
+                            }
                         }
                     )
                 }
         )
+
+        hud?.let {
+            Text(
+                it,
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 70.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xAA000000))
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+        }
+        if (boosted) {
+            Text(
+                "2x speed",
+                color = Color.Black,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 20.dp)
+                    .clip(CircleShape)
+                    .background(Lime)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            )
+        }
 
         error?.let {
             Column(
@@ -213,7 +348,7 @@ fun PlayerScreen(
         }
 
         AnimatedVisibility(
-            visible = controlsVisible,
+            visible = controlsVisible && !inPip,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
@@ -254,6 +389,17 @@ fun PlayerScreen(
                             )
                         }
                     }
+                    RoundButton(Icons.Rounded.ClosedCaption, "Subtitles and audio") { showTracks = true }
+                    Spacer(Modifier.width(8.dp))
+                    RoundButton(Icons.Rounded.PictureInPictureAlt, "Picture in picture") {
+                        try {
+                            activity?.enterPictureInPictureMode(
+                                PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
+                            )
+                        } catch (e: Exception) {
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
                     RoundButton(Icons.Rounded.ScreenRotation, "Rotate") {
                         val landscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
                         activity?.requestedOrientation = if (landscape) {
@@ -335,6 +481,18 @@ fun PlayerScreen(
                             fontSize = 12.sp
                         )
                         Spacer(Modifier.weight(1f))
+                        Text(
+                            "Skip 85s",
+                            color = Color.Black,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Lime)
+                                .clickable { seekBy(85_000L) }
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                        Spacer(Modifier.width(14.dp))
                         RoundButton(Icons.Rounded.Replay10, "Back 10 seconds") { seekBy(-10_000L) }
                         Spacer(Modifier.width(14.dp))
                         RoundButton(Icons.Rounded.Forward10, "Forward 10 seconds") { seekBy(10_000L) }
@@ -345,6 +503,90 @@ fun PlayerScreen(
             }
         }
     }
+
+    if (showTracks) {
+        TracksDialog(
+            tracks = tracks,
+            onDismiss = { showTracks = false },
+            onPick = { type, group, trackIndex ->
+                var b = player.trackSelectionParameters.buildUpon()
+                if (group == null) {
+                    // "Off" for subtitles.
+                    b = b.setTrackTypeDisabled(type, true)
+                    if (type == C.TRACK_TYPE_TEXT) PlaybackStore.rememberSubLang("off")
+                } else {
+                    b = b.setTrackTypeDisabled(type, false)
+                        .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
+                    val lang = group.getTrackFormat(trackIndex).language.orEmpty()
+                    if (lang.isNotBlank() && lang != "und") {
+                        if (type == C.TRACK_TYPE_TEXT) PlaybackStore.rememberSubLang(lang)
+                        else PlaybackStore.rememberAudioLang(lang)
+                    }
+                }
+                player.trackSelectionParameters = b.build()
+                showTracks = false
+            }
+        )
+    }
+}
+
+private fun trackLabel(g: Tracks.Group, i: Int): String {
+    val f = g.getTrackFormat(i)
+    val lang = f.language?.takeIf { it.isNotBlank() && it != "und" }
+        ?.let { Locale(it).displayLanguage.ifBlank { it } }
+    val parts = ArrayList<String>()
+    if (!f.label.isNullOrBlank()) parts.add(f.label!!)
+    if (lang != null && f.label?.contains(lang, ignoreCase = true) != true) parts.add(lang)
+    if (parts.isEmpty()) parts.add("Track " + (i + 1))
+    return parts.joinToString(" - ")
+}
+
+/** Lets the user pick the subtitle and audio track; the choice is remembered as a language. */
+@Composable
+private fun TracksDialog(
+    tracks: Tracks,
+    onDismiss: () -> Unit,
+    onPick: (type: Int, group: Tracks.Group?, trackIndex: Int) -> Unit
+) {
+    val text = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+    val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Subtitles and audio") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text("Subtitles", fontWeight = FontWeight.Bold)
+                val anyText = text.any { it.isSelected }
+                Text(
+                    (if (!anyText) "\u2713 " else "") + "Off",
+                    modifier = Modifier.fillMaxWidth().clickable { onPick(C.TRACK_TYPE_TEXT, null, 0) }.padding(vertical = 8.dp)
+                )
+                if (text.isEmpty()) Text("No subtitle tracks in this file", color = Color.Gray, fontSize = 12.sp)
+                text.forEach { g ->
+                    for (i in 0 until g.length) {
+                        if (!g.isTrackSupported(i)) continue
+                        Text(
+                            (if (g.isTrackSelected(i)) "\u2713 " else "") + trackLabel(g, i),
+                            modifier = Modifier.fillMaxWidth().clickable { onPick(C.TRACK_TYPE_TEXT, g, i) }.padding(vertical = 8.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.size(14.dp))
+                Text("Audio", fontWeight = FontWeight.Bold)
+                if (audio.isEmpty()) Text("No audio tracks found", color = Color.Gray, fontSize = 12.sp)
+                audio.forEach { g ->
+                    for (i in 0 until g.length) {
+                        if (!g.isTrackSupported(i)) continue
+                        Text(
+                            (if (g.isTrackSelected(i)) "\u2713 " else "") + trackLabel(g, i),
+                            modifier = Modifier.fillMaxWidth().clickable { onPick(C.TRACK_TYPE_AUDIO, g, i) }.padding(vertical = 8.dp)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+    )
 }
 
 @Composable
