@@ -49,6 +49,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -88,9 +90,19 @@ fun FeedScreen(controller: FeedController, onPlay: (String) -> Unit) {
     var renameFiles by remember { mutableStateOf<List<DownloadedVideo>?>(null) }
     val onOpen = remember(uriHandler) { { url: String -> InAppBrowser.open(url) } }
     val onRename = remember { { files: List<DownloadedVideo> -> renameFiles = files } }
+    var menuItem by remember { mutableStateOf<FeedItem?>(null) }
+    val onMenu = remember { { item: FeedItem -> menuItem = item } }
 
     // When Gofile refuses an in-app download: say why, then open the Gofile page instead.
     val context = LocalContext.current
+
+    // Releases newer than the newest one seen at the last visit get a divider above the older ones.
+    val lastSeen = remember { FeedMarks.get(context) }
+    DisposableEffect(Unit) {
+        onDispose {
+            controller.items.firstOrNull()?.id?.toLongOrNull()?.let { FeedMarks.set(context, it) }
+        }
+    }
     LaunchedEffect(Unit) {
         DownloadCenter.failures.collect { f ->
             Toast.makeText(context, f.message, Toast.LENGTH_LONG).show()
@@ -133,11 +145,45 @@ fun FeedScreen(controller: FeedController, onPlay: (String) -> Unit) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)
         ) {
+            val plain = controller.query.isBlank() && !controller.filtersActive
+            val newCount = if (lastSeen > 0 && plain) visible.takeWhile { (it.id.toLongOrNull() ?: 0L) > lastSeen }.size else 0
             itemsIndexed(
-                visible,
+                visible.take(newCount),
                 key = { _, item -> item.id },
                 contentType = { _, _ -> "release" }
             ) { index, item ->
+                FeedCard(
+                    item = item,
+                    even = index % 2 == 0,
+                    nearEnd = false,
+                    controller = controller,
+                    activeState = activeState,
+                    videosState = videosState,
+                    onOpen = onOpen,
+                    onPlay = onPlay,
+                    onRename = onRename,
+                    onMenu = onMenu,
+                    modifier = Modifier.animateItemPlacement()
+                )
+            }
+            if (newCount > 0 && newCount < visible.size) {
+                item(key = "new-divider", contentType = "divider") {
+                    Text(
+                        newCount.toString() + (if (newCount == 1) " new release" else " new releases") + " since your last visit",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                    )
+                }
+            }
+            itemsIndexed(
+                visible.drop(newCount),
+                key = { _, item -> item.id },
+                contentType = { _, _ -> "release" }
+            ) { i, item ->
+                val index = i + newCount
                 FeedCard(
                     item = item,
                     even = index % 2 == 0,
@@ -148,6 +194,7 @@ fun FeedScreen(controller: FeedController, onPlay: (String) -> Unit) {
                     onOpen = onOpen,
                     onPlay = onPlay,
                     onRename = onRename,
+                    onMenu = onMenu,
                     // Rows glide to their new place when a search filters the list.
                     modifier = Modifier.animateItemPlacement()
                 )
@@ -186,6 +233,54 @@ fun FeedScreen(controller: FeedController, onPlay: (String) -> Unit) {
     renameFiles?.let { files ->
         RenameDialog(files = files, onDismiss = { renameFiles = null })
     }
+
+    menuItem?.let { item ->
+        val show = Rules.showOf(item.title)
+        val following = Rules.isFollowing(item.title)
+        val ripper = item.uploader
+        AlertDialog(
+            onDismissRequest = { menuItem = null },
+            title = { Text(item.title, maxLines = 3, fontSize = 15.sp, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column {
+                    TextButton(onClick = {
+                        menuItem = null
+                        ReleaseDetail.open(item.toshoUrl, item.title)
+                    }) { Text("Open details") }
+                    if (show.isNotBlank()) {
+                        TextButton(onClick = {
+                            menuItem = null
+                            if (following) Rules.unfollow(item.title) else Rules.follow(item.title)
+                            Toast.makeText(
+                                context,
+                                if (following) "Unfollowed $show" else "Following $show - you'll be notified of new episodes",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }) { Text(if (following) "Unfollow \"$show\"" else "Follow \"$show\"") }
+                    }
+                    if (ripper.isNotBlank()) {
+                        TextButton(onClick = {
+                            menuItem = null
+                            Rules.ignore(ripper)
+                            Toast.makeText(context, "Hiding releases from $ripper", Toast.LENGTH_SHORT).show()
+                        }) { Text("Ignore ripper \"$ripper\"") }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { menuItem = null }) { Text("Close") } }
+        )
+    }
+}
+
+/** Remembers the newest release seen on the feed, to show what is new next time. */
+private object FeedMarks {
+    private const val FILE = "tosho_feed_marks"
+    fun get(context: android.content.Context): Long =
+        try { context.getSharedPreferences(FILE, 0).getLong("last_seen", 0L) } catch (e: Exception) { 0L }
+
+    fun set(context: android.content.Context, id: Long) {
+        try { context.getSharedPreferences(FILE, 0).edit().putLong("last_seen", id).apply() } catch (e: Exception) { }
+    }
 }
 
 /**
@@ -206,6 +301,7 @@ private fun FeedCard(
     onOpen: (String) -> Unit,
     onPlay: (String) -> Unit,
     onRename: (List<DownloadedVideo>) -> Unit,
+    onMenu: (FeedItem) -> Unit,
     modifier: Modifier
 ) {
     val colors = rowColors(even)
@@ -246,13 +342,22 @@ private fun FeedCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
-                    .tap { ReleaseDetail.open(item.toshoUrl, item.title) }
+                    .tap(onLongClick = { onMenu(item) }) { ReleaseDetail.open(item.toshoUrl, item.title) }
                     .padding(end = 4.dp)
             )
             BookmarkButton(item, colors)
         }
         Spacer(Modifier.height(8.dp))
         TagRow(item, info, colors) { tag -> controller.toggleTag(tag) }
+        if (PlaybackStore.isWatched(item.title)) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "\u2713 Watched",
+                color = colors.fg.copy(alpha = 0.75f),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
         Spacer(Modifier.height(12.dp))
 
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -565,6 +670,32 @@ private fun SearchBar(controller: FeedController) {
                     )
                 }
             }
+        }
+
+        // Quick filters: quality, dual audio, and releases that have a Gofile link.
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            @Composable
+            fun Pill(label: String, on: Boolean, click: () -> Unit) {
+                Text(
+                    label,
+                    color = if (on) Color.Black else MaterialTheme.colorScheme.onSurface,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .tap { click() }
+                        .background(if (on) primary else MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(50))
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+            listOf("4K", "1080p", "720p", "480p").forEach { r ->
+                Pill(r, controller.resFilter.equals(r, true)) { controller.setResFilter(r) }
+            }
+            Pill("Dual audio", controller.dualOnly) { controller.toggleDual() }
+            Pill("Gofile only", controller.gofileOnly) { controller.toggleGofile() }
         }
     }
 }
