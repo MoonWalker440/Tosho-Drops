@@ -154,7 +154,7 @@ fun DownloadsScreen(controller: FeedController, onPlay: (String) -> Unit) {
                     val baseId = v.releaseId.substringBefore(':')
                     val isRelease = baseId.isNotEmpty() && baseId.all { it.isDigit() }
                     val uploader = remember(v.title) {
-                        Regex("""^\[([^\]]+)\]""").find(v.title)?.groupValues?.get(1) ?: ""
+                        TitleParser.groupOf(v.title) ?: ""
                     }
                     val info = remember(v.title) { TitleParser.parse(v.title, uploader) }
                     val meta = remember(v.savedAt, v.size) {
