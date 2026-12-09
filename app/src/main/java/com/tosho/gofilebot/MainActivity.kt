@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Movie
@@ -126,6 +127,7 @@ class MainActivity : ComponentActivity() {
 private enum class Page(val key: String, val label: String, val icon: ImageVector) {
     BOT("bot", "Tosho Bot", Icons.Rounded.SmartToy),
     FEED("feed", "Animetosho Feed", Icons.Rounded.RssFeed),
+    DOWNLOADS("downloads", "Downloads", Icons.Rounded.Download),
     BOOKMARKS("bookmarks", "Bookmarks", Icons.Rounded.Bookmarks),
     DONGHUA("donghua", "Donghua", Icons.Rounded.Movie),
     SETTINGS("settings", "Settings", Icons.Rounded.Settings)
@@ -323,6 +325,10 @@ fun MainScreen(dataStore: DataStoreManager) {
                         when (page) {
                             Page.BOT -> BotScreen(dataStore)
                             Page.FEED -> FeedScreen(
+                                controller = feedController,
+                                onPlay = play
+                            )
+                            Page.DOWNLOADS -> DownloadsScreen(
                                 controller = feedController,
                                 onPlay = play
                             )
