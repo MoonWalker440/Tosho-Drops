@@ -692,7 +692,7 @@ private fun SearchBar(controller: FeedController) {
                 )
             }
             listOf("4K", "1080p", "720p", "480p").forEach { r ->
-                Pill(r, controller.resFilter.equals(r, true)) { controller.setResFilter(r) }
+                Pill(r, controller.resFilter.equals(r, true)) { controller.toggleRes(r) }
             }
             Pill("Dual audio", controller.dualOnly) { controller.toggleDual() }
             Pill("Gofile only", controller.gofileOnly) { controller.toggleGofile() }
