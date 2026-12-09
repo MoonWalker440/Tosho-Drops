@@ -332,8 +332,7 @@ private fun NewsVideo(p: NewsPost) {
 
     if (!playing) {
         Box(box.clickable {
-            // Only plain MP4 files play inline; anything else opens on the web page.
-            if (url.contains(".m3u8") || url.contains("/hls/")) InAppBrowser.open(p.url) else playing = true
+            playing = true
         }, contentAlignment = Alignment.Center) {
             if (!p.videoPoster.isNullOrBlank()) NetImage(p.videoPoster, Modifier.fillMaxSize(), ContentScale.Crop)
             Box(Modifier.size(56.dp).background(Color(0xAA000000), CircleShape), contentAlignment = Alignment.Center) {
