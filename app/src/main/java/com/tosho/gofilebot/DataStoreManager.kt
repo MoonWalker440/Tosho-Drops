@@ -17,6 +17,8 @@ import java.util.Locale
 private val Context.dataStore by preferencesDataStore(name = "tosho_bot_prefs")
 
 class DataStoreManager(private val context: Context) {
+    fun appContext(): Context = context
+
     companion object {
         val BOT_TOKEN = stringPreferencesKey("bot_token")
         val CHAT_ID = stringPreferencesKey("chat_id")
@@ -57,6 +59,17 @@ class DataStoreManager(private val context: Context) {
         val AUTO_TITLES = stringSetPreferencesKey("auto_dl_titles")
         val AUTO_SEEN = stringSetPreferencesKey("auto_dl_seen")
         val AUTO_PENDING = stringSetPreferencesKey("auto_dl_pending")
+        val AUTO_BOTH = booleanPreferencesKey("auto_dl_both")
+        val AUTO_QUALITY = stringPreferencesKey("auto_dl_quality")
+        val AUTO_SKIP_DUP = booleanPreferencesKey("auto_dl_skip_dup")
+        val AUTO_WIFI = booleanPreferencesKey("auto_dl_wifi")
+        val AUTO_CHARGING = booleanPreferencesKey("auto_dl_charging")
+        val POSITIONS = stringSetPreferencesKey("play_positions")
+        val SUB_LANG = stringPreferencesKey("pref_sub_lang")
+        val AUDIO_LANG = stringPreferencesKey("pref_audio_lang")
+        val FOLLOWED = stringSetPreferencesKey("followed_shows")
+        val IGNORED_RIPPERS = stringSetPreferencesKey("ignored_rippers")
+        val FOLLOW_SEEN = stringSetPreferencesKey("follow_seen")
 
         private const val MAX_POSTED = 800
         private const val MAX_IGNORED = 1500
@@ -139,7 +152,7 @@ class DataStoreManager(private val context: Context) {
         autoEnabledFlow.first() && (autoRippersFlow.first().isNotEmpty() || autoTitlesFlow.first().isNotEmpty())
 
     /** True when the repeating check has any job to do. */
-    suspend fun scansNeeded(): Boolean = isRunningFlow.first() || notificationsActive() || autoActive()
+    suspend fun scansNeeded(): Boolean = isRunningFlow.first() || notificationsActive() || autoActive() || followActive()
 
     suspend fun getAutoSeen(): Set<String> = context.dataStore.data.first()[AUTO_SEEN] ?: emptySet()
 
@@ -309,6 +322,148 @@ class DataStoreManager(private val context: Context) {
         }
     }
 
+    // ---- Auto-download extras
+    val autoBothFlow: Flow<Boolean> = context.dataStore.data.map { it[AUTO_BOTH] ?: false }
+    val autoQualityFlow: Flow<String> = context.dataStore.data.map { it[AUTO_QUALITY] ?: "" }
+    val autoSkipDupFlow: Flow<Boolean> = context.dataStore.data.map { it[AUTO_SKIP_DUP] ?: true }
+    val autoWifiFlow: Flow<Boolean> = context.dataStore.data.map { it[AUTO_WIFI] ?: false }
+    val autoChargingFlow: Flow<Boolean> = context.dataStore.data.map { it[AUTO_CHARGING] ?: false }
+
+    suspend fun setAutoBoth(on: Boolean) { context.dataStore.edit { it[AUTO_BOTH] = on } }
+    suspend fun setAutoQuality(q: String) { context.dataStore.edit { it[AUTO_QUALITY] = q } }
+    suspend fun setAutoSkipDup(on: Boolean) { context.dataStore.edit { it[AUTO_SKIP_DUP] = on } }
+    suspend fun setAutoWifi(on: Boolean) { context.dataStore.edit { it[AUTO_WIFI] = on } }
+    suspend fun setAutoCharging(on: Boolean) { context.dataStore.edit { it[AUTO_CHARGING] = on } }
+
+    // ---- Playback memory (resume positions, preferred languages)
+    suspend fun getPositions(): Set<String> = context.dataStore.data.first()[POSITIONS] ?: emptySet()
+    suspend fun savePositions(entries: Set<String>) { context.dataStore.edit { it[POSITIONS] = entries } }
+    val subLangFlow: Flow<String> = context.dataStore.data.map { it[SUB_LANG] ?: "" }
+    val audioLangFlow: Flow<String> = context.dataStore.data.map { it[AUDIO_LANG] ?: "" }
+    suspend fun setSubLang(v: String) { context.dataStore.edit { it[SUB_LANG] = v } }
+    suspend fun setAudioLang(v: String) { context.dataStore.edit { it[AUDIO_LANG] = v } }
+
+    // ---- Followed shows and ignored rippers
+    val followedFlow: Flow<Set<String>> = context.dataStore.data.map { it[FOLLOWED] ?: emptySet() }
+    val ignoredRippersFlow: Flow<Set<String>> = context.dataStore.data.map { it[IGNORED_RIPPERS] ?: emptySet() }
+
+    suspend fun addFollowed(name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val cur = prefs[FOLLOWED]?.toMutableSet() ?: mutableSetOf()
+            if (cur.none { ReleaseNotifier.normName(it) == ReleaseNotifier.normName(clean) }) cur.add(clean)
+            prefs[FOLLOWED] = cur
+        }
+    }
+
+    suspend fun removeFollowed(name: String) {
+        context.dataStore.edit { prefs ->
+            prefs[FOLLOWED] = (prefs[FOLLOWED] ?: emptySet()).filterNot { it == name }.toSet()
+        }
+    }
+
+    suspend fun addIgnoredRipper(name: String) {
+        val clean = name.trim().trimStart('#')
+        if (clean.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val cur = prefs[IGNORED_RIPPERS]?.toMutableSet() ?: mutableSetOf()
+            if (cur.none { ReleaseNotifier.normName(it) == ReleaseNotifier.normName(clean) }) cur.add(clean)
+            prefs[IGNORED_RIPPERS] = cur
+        }
+    }
+
+    suspend fun removeIgnoredRipper(name: String) {
+        context.dataStore.edit { prefs ->
+            prefs[IGNORED_RIPPERS] = (prefs[IGNORED_RIPPERS] ?: emptySet()).filterNot { it == name }.toSet()
+        }
+    }
+
+    suspend fun followActive(): Boolean = followedFlow.first().isNotEmpty()
+
+    suspend fun getFollowSeen(): Set<String> = context.dataStore.data.first()[FOLLOW_SEEN] ?: emptySet()
+
+    suspend fun markFollowSeen(id: String) {
+        context.dataStore.edit { prefs ->
+            prefs[FOLLOW_SEEN] = trimByNewestId((prefs[FOLLOW_SEEN] ?: emptySet()) + id, 800) { it }
+        }
+    }
+
+    // ---- Backup and restore (everything except the bot token and chat id)
+    suspend fun exportBackup(): String {
+        val p = context.dataStore.data.first()
+        val o = org.json.JSONObject()
+        fun arr(set: Set<String>?) = org.json.JSONArray((set ?: emptySet()).toList())
+        o.put("version", 1)
+        o.put("bookmarks", p[BOOKMARKS] ?: "")
+        o.put("autoEnabled", p[AUTO_ENABLED] ?: false)
+        o.put("autoRippers", arr(p[AUTO_RIPPERS]))
+        o.put("autoTitles", arr(p[AUTO_TITLES]))
+        o.put("autoBoth", p[AUTO_BOTH] ?: false)
+        o.put("autoQuality", p[AUTO_QUALITY] ?: "")
+        o.put("autoSkipDup", p[AUTO_SKIP_DUP] ?: true)
+        o.put("autoWifi", p[AUTO_WIFI] ?: false)
+        o.put("autoCharging", p[AUTO_CHARGING] ?: false)
+        o.put("followed", arr(p[FOLLOWED]))
+        o.put("ignoredRippers", arr(p[IGNORED_RIPPERS]))
+        o.put("watchUploaders", arr(p[WATCH_UPLOADERS]))
+        o.put("blockedUploaders", arr(p[BLOCKED_UPLOADERS]))
+        o.put("notifyEnabled", p[NOTIFY_ENABLED] ?: false)
+        o.put("cleanupDays", p[CLEANUP_DAYS] ?: 0)
+        o.put("scanIntervalHours", p[SCAN_INTERVAL_HOURS] ?: 1)
+        o.put("subLang", p[SUB_LANG] ?: "")
+        o.put("audioLang", p[AUDIO_LANG] ?: "")
+        o.put("theme", p[THEME_MODE] ?: "amoled")
+        o.put("home", p[DEFAULT_HOME] ?: "bot")
+        return o.toString(2)
+    }
+
+    /** Returns how many settings were restored, or throws when the text is not a backup. */
+    suspend fun importBackup(text: String): Int {
+        val o = org.json.JSONObject(text)
+        if (!o.has("version")) throw IllegalArgumentException("This is not a Tosho Drops backup")
+        fun set(name: String): Set<String> {
+            val a = o.optJSONArray(name) ?: return emptySet()
+            return (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() }.toSet()
+        }
+        var n = 0
+        context.dataStore.edit { p ->
+            fun union(key: androidx.datastore.preferences.core.Preferences.Key<Set<String>>, add: Set<String>) {
+                if (add.isEmpty()) return
+                p[key] = (p[key] ?: emptySet()) + add
+                n += add.size
+            }
+            if (o.has("bookmarks")) {
+                val have = (p[BOOKMARKS] ?: "").split("\n").filter { it.isNotBlank() }
+                val incoming = o.optString("bookmarks").split("\n").filter { it.isNotBlank() }
+                val ids = have.map { it.substringBefore('\t') }.toSet()
+                val merged = have + incoming.filter { it.substringBefore('\t') !in ids }
+                p[BOOKMARKS] = merged.joinToString("\n")
+                n += merged.size - have.size
+            }
+            union(AUTO_RIPPERS, set("autoRippers"))
+            union(AUTO_TITLES, set("autoTitles"))
+            union(FOLLOWED, set("followed"))
+            union(IGNORED_RIPPERS, set("ignoredRippers"))
+            union(WATCH_UPLOADERS, set("watchUploaders"))
+            union(BLOCKED_UPLOADERS, set("blockedUploaders"))
+            if (o.has("autoEnabled")) p[AUTO_ENABLED] = o.optBoolean("autoEnabled")
+            if (o.has("autoBoth")) p[AUTO_BOTH] = o.optBoolean("autoBoth")
+            if (o.has("autoQuality")) p[AUTO_QUALITY] = o.optString("autoQuality")
+            if (o.has("autoSkipDup")) p[AUTO_SKIP_DUP] = o.optBoolean("autoSkipDup", true)
+            if (o.has("autoWifi")) p[AUTO_WIFI] = o.optBoolean("autoWifi")
+            if (o.has("autoCharging")) p[AUTO_CHARGING] = o.optBoolean("autoCharging")
+            if (o.has("notifyEnabled")) p[NOTIFY_ENABLED] = o.optBoolean("notifyEnabled")
+            if (o.has("cleanupDays")) p[CLEANUP_DAYS] = o.optInt("cleanupDays")
+            if (o.has("scanIntervalHours")) p[SCAN_INTERVAL_HOURS] = o.optInt("scanIntervalHours", 1)
+            if (o.has("subLang")) p[SUB_LANG] = o.optString("subLang")
+            if (o.has("audioLang")) p[AUDIO_LANG] = o.optString("audioLang")
+            if (o.has("theme")) p[THEME_MODE] = o.optString("theme")
+            if (o.has("home")) p[DEFAULT_HOME] = o.optString("home")
+        }
+        return n
+    }
+
     /** Keeps the entries with the highest (newest) numeric id. */
     private fun trimByNewestId(set: Set<String>, max: Int, idOf: (String) -> String): Set<String> {
         if (set.size <= max) return set
@@ -320,7 +475,7 @@ class DataStoreManager(private val context: Context) {
         val entry = "[" + time + "] " + message
         context.dataStore.edit { prefs ->
             val existing = (prefs[LOG_HISTORY] ?: "").split("\n").filter { it.isNotBlank() }
-            val updated = (listOf(entry) + existing).take(40)
+            val updated = (listOf(entry) + existing).take(120)
             prefs[LOG_HISTORY] = updated.joinToString("\n")
         }
     }
