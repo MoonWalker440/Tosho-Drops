@@ -52,6 +52,11 @@ class DataStoreManager(private val context: Context) {
         val STORAGE_MODE = stringPreferencesKey("storage_mode")
         val STORAGE_TREE_URI = stringPreferencesKey("storage_tree_uri")
         val CLEANUP_DAYS = intPreferencesKey("cleanup_days")
+        val AUTO_ENABLED = booleanPreferencesKey("auto_dl_enabled")
+        val AUTO_RIPPERS = stringSetPreferencesKey("auto_dl_rippers")
+        val AUTO_TITLES = stringSetPreferencesKey("auto_dl_titles")
+        val AUTO_SEEN = stringSetPreferencesKey("auto_dl_seen")
+        val AUTO_PENDING = stringSetPreferencesKey("auto_dl_pending")
 
         private const val MAX_POSTED = 800
         private const val MAX_IGNORED = 1500
@@ -103,6 +108,64 @@ class DataStoreManager(private val context: Context) {
     suspend fun markNotified(id: String) {
         context.dataStore.edit { prefs ->
             prefs[NOTIFIED_IDS] = trimByNewestId((prefs[NOTIFIED_IDS] ?: emptySet()) + id, 1500) { it }
+        }
+    }
+
+    // ---- Auto-download rules (a ripper box and a title box)
+    val autoEnabledFlow: Flow<Boolean> = context.dataStore.data.map { it[AUTO_ENABLED] ?: false }
+    val autoRippersFlow: Flow<Set<String>> = context.dataStore.data.map { it[AUTO_RIPPERS] ?: emptySet() }
+    val autoTitlesFlow: Flow<Set<String>> = context.dataStore.data.map { it[AUTO_TITLES] ?: emptySet() }
+
+    suspend fun setAutoEnabled(on: Boolean) { context.dataStore.edit { it[AUTO_ENABLED] = on } }
+
+    suspend fun addAutoRule(isRipper: Boolean, value: String) {
+        val clean = value.trim()
+        if (clean.isEmpty()) return
+        val key = if (isRipper) AUTO_RIPPERS else AUTO_TITLES
+        context.dataStore.edit { prefs ->
+            val cur = prefs[key]?.toMutableSet() ?: mutableSetOf()
+            if (cur.none { ReleaseNotifier.normName(it) == ReleaseNotifier.normName(clean) }) cur.add(clean)
+            prefs[key] = cur
+        }
+    }
+
+    suspend fun removeAutoRule(isRipper: Boolean, value: String) {
+        val key = if (isRipper) AUTO_RIPPERS else AUTO_TITLES
+        context.dataStore.edit { prefs -> prefs[key] = (prefs[key] ?: emptySet()).filterNot { it == value }.toSet() }
+    }
+
+    /** True when auto-download is on and at least one rule exists. */
+    suspend fun autoActive(): Boolean =
+        autoEnabledFlow.first() && (autoRippersFlow.first().isNotEmpty() || autoTitlesFlow.first().isNotEmpty())
+
+    /** True when the repeating check has any job to do. */
+    suspend fun scansNeeded(): Boolean = isRunningFlow.first() || notificationsActive() || autoActive()
+
+    suspend fun getAutoSeen(): Set<String> = context.dataStore.data.first()[AUTO_SEEN] ?: emptySet()
+
+    suspend fun markAutoSeen(id: String) {
+        context.dataStore.edit { prefs ->
+            prefs[AUTO_SEEN] = trimByNewestId((prefs[AUTO_SEEN] ?: emptySet()) + id, 1500) { it }
+            prefs[AUTO_PENDING] = (prefs[AUTO_PENDING] ?: emptySet()).filterNot { it.substringBefore('@') == id }.toSet()
+        }
+    }
+
+    /** Matching releases still waiting for their Gofile link: id -> first seen (millis). */
+    suspend fun getAutoPending(): Map<String, Long> {
+        val now = System.currentTimeMillis()
+        val out = LinkedHashMap<String, Long>()
+        for (e in context.dataStore.data.first()[AUTO_PENDING] ?: emptySet()) {
+            val id = e.substringBefore('@')
+            if (id.isNotBlank()) out[id] = e.substringAfter('@', "").toLongOrNull() ?: now
+        }
+        return out
+    }
+
+    suspend fun addAutoPending(id: String) {
+        val now = System.currentTimeMillis()
+        context.dataStore.edit { prefs ->
+            val cur = prefs[AUTO_PENDING] ?: emptySet()
+            if (cur.none { it.substringBefore('@') == id }) prefs[AUTO_PENDING] = cur + (id + "@" + now)
         }
     }
 
