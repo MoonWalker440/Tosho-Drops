@@ -31,6 +31,12 @@ class DownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_CANCEL) {
+            // "Cancel" in the notification: stop every download; the loop below then ends the service.
+            DownloadCenter.cancelAll()
+            if (DownloadCenter.active.value.isEmpty()) stopSelf()
+            return START_NOT_STICKY
+        }
         createChannel()
         val first = buildNotification("Starting download…", 0, true)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -98,7 +104,13 @@ class DownloadService : Service() {
         val pending = PendingIntent.getActivity(
             this, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        val cancel = PendingIntent.getService(
+            this, 1,
+            Intent(this, DownloadService::class.java).setAction(ACTION_CANCEL),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
         return NotificationCompat.Builder(this, CHANNEL_ID)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", cancel)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("Tosho Drops")
             .setContentText(text)
@@ -111,6 +123,7 @@ class DownloadService : Service() {
     }
 
     companion object {
+        const val ACTION_CANCEL = "com.tosho.gofilebot.CANCEL_DOWNLOADS"
         private const val CHANNEL_ID = "tosho_downloads_channel"
         private const val NOTIFICATION_ID = 2001
     }
