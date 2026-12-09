@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -84,6 +85,77 @@ object DownloadCenter {
     private var loadJob: Job? = null
     private val jobs = HashMap<String, Job>()
 
+    /** At most two downloads run at once; the rest wait their turn (shown as "Preparing"). */
+    private val slots = Semaphore(2)
+
+    /** How to restart a download that was paused. */
+    data class PausedDl(
+        val id: String,
+        val title: String,
+        val urls: List<String>,
+        val notifyDone: Boolean = false,
+        val web: WebArgs? = null
+    )
+
+    data class WebArgs(
+        val url: String, val userAgent: String, val cookie: String,
+        val referer: String, val fileName: String, val mime: String
+    )
+
+    private val specs = HashMap<String, PausedDl>()
+    private val pausing = HashSet<String>()
+    private val _paused = MutableStateFlow<Map<String, PausedDl>>(emptyMap())
+    val paused: StateFlow<Map<String, PausedDl>> = _paused.asStateFlow()
+
+    private fun partialPrefix(id: String): String =
+        if (id.startsWith("web:")) "web_" + Integer.toHexString(id.removePrefix("web:").hashCode())
+        else id.replace(Regex("[^A-Za-z0-9]"), "_") + "_"
+
+    /** Stops a download but keeps the part already downloaded, so it can continue later. */
+    fun pause(id: String) {
+        val spec = synchronized(specs) { specs[id] } ?: return
+        synchronized(pausing) { pausing.add(id) }
+        _paused.update { it + (id to spec) }
+        synchronized(jobs) { jobs[id] }?.cancel()
+    }
+
+    fun resume(id: String) {
+        val spec = _paused.value[id] ?: return
+        _paused.update { it - id }
+        val w = spec.web
+        if (w != null) startWeb(w.url, w.userAgent, w.cookie, w.referer, w.fileName, w.mime)
+        else start(spec.id, spec.title, spec.urls, spec.notifyDone, resume = true)
+    }
+
+    /** The title of a running or paused download (falls back to its id). */
+    fun titleOf(id: String): String =
+        synchronized(specs) { specs[id]?.title } ?: _paused.value[id]?.title ?: id
+
+    /** Throws away a paused download and its partial file. */
+    fun discardPaused(id: String) {
+        _paused.update { it - id }
+        dropPartials(partialPrefix(id))
+    }
+
+    private fun wasPaused(id: String): Boolean = synchronized(pausing) { pausing.remove(id) }
+
+    /** Moves a saved file to a folder the user picked. Returns an error text, or null on success. */
+    suspend fun moveTo(path: String, treeUri: String): String? {
+        val app = appContext ?: return "Not ready"
+        val v = _videos.value.firstOrNull { it.path == path } ?: return "File not found"
+        return withContext(Dispatchers.IO) {
+            try {
+                val moved = Storage.copyToTree(app, path, treeUri, v.name)
+                Storage.delete(app, path)
+                _videos.update { list -> list.map { if (it.path == path) it.copy(path = moved.first, fileName = moved.second) else it } }
+                persist()
+                null
+            } catch (e: Exception) {
+                e.localizedMessage ?: "Move failed"
+            }
+        }
+    }
+
     /** Stops one download (and throws its unfinished temp file away). */
     fun cancel(id: String) {
         synchronized(jobs) { jobs[id] }?.cancel()
@@ -96,7 +168,10 @@ object DownloadCenter {
 
     private fun track(id: String, job: Job) {
         synchronized(jobs) { jobs[id] = job }
-        job.invokeOnCompletion { synchronized(jobs) { if (jobs[id] === job) jobs.remove(id) } }
+        job.invokeOnCompletion {
+            synchronized(jobs) { if (jobs[id] === job) jobs.remove(id) }
+            synchronized(specs) { specs.remove(id) }
+        }
     }
 
     private fun dropPartials(prefix: String) {
@@ -170,16 +245,21 @@ object DownloadCenter {
         return old.size
     }
 
-    fun start(releaseId: String, title: String, gofileUrls: List<String>) {
+    fun start(releaseId: String, title: String, gofileUrls: List<String>, notifyDone: Boolean = false, resume: Boolean = false) {
         val dir = incoming ?: return
         if (_active.value[releaseId] != null) return
-        if (_videos.value.any { it.releaseId == releaseId }) return
+        if (!resume && _videos.value.any { it.releaseId == releaseId }) return
+        synchronized(specs) { specs[releaseId] = PausedDl(releaseId, title, gofileUrls, notifyDone) }
 
         setState(releaseId, DlState.Resolving)
         startService()
         val job = scope.launch {
             val self = coroutineContext[Job]
+            var firstSaved: DownloadedVideo? = null
+            var acquired = false
             try {
+                slots.acquire()
+                acquired = true
                 val all = ArrayList<GofileFile>()
                 for (url in gofileUrls) all.addAll(gofile.listFiles(url))
                 val videos = all.filter { File(it.name).extension.lowercase() in videoExtensions }
@@ -192,6 +272,11 @@ object DownloadCenter {
 
                 chosen.forEachIndexed { index, file ->
                     val cleanName = safeName(file.name)
+                    // A resumed release: files that were already saved are not fetched again.
+                    if (resume && _videos.value.any { it.releaseId == releaseId && it.name == cleanName }) {
+                        finishedBytes += file.size
+                        return@forEachIndexed
+                    }
                     val partial = File(dir, releaseId.replace(Regex("[^A-Za-z0-9]"), "_") + "_" + cleanName + ".part")
                     val doneBefore = finishedBytes
                     // A dropped connection: retry and resume from the partial file. A refusal from
@@ -217,13 +302,19 @@ object DownloadCenter {
                     setState(releaseId, DlState.Resolving)
                     val bytes = partial.length()
                     val saved = save(partial, cleanName)
-                    _videos.update { listOf(DownloadedVideo(releaseId, title, saved.first, System.currentTimeMillis(), saved.second, bytes)) + it }
+                    val savedVideo = DownloadedVideo(releaseId, title, saved.first, System.currentTimeMillis(), saved.second, bytes)
+                    if (firstSaved == null) firstSaved = savedVideo
+                    _videos.update { listOf(savedVideo) + it }
                     persist()
                 }
                 clearState(releaseId)
+                val done = firstSaved
+                if (notifyDone && done != null) {
+                    appContext?.let { Notices.downloadDone(it, releaseId, title, done.path, done.isVideo) }
+                }
             } catch (e: CancellationException) {
                 clearState(releaseId)
-                dropPartials(releaseId.replace(Regex("[^A-Za-z0-9]"), "_") + "_")
+                if (!wasPaused(releaseId)) dropPartials(partialPrefix(releaseId))
                 throw e
             } catch (e: Exception) {
                 val msg = when (e) {
@@ -233,6 +324,8 @@ object DownloadCenter {
                 }
                 clearState(releaseId)
                 _failures.tryEmit(DownloadFailure(msg, gofileUrls.first()))
+            } finally {
+                if (acquired) slots.release()
             }
         }
         track(releaseId, job)
@@ -244,12 +337,18 @@ object DownloadCenter {
         val key = "web:" + url
         if (_active.value[key] != null) return
         val name = safeName(fileName).ifBlank { "download" }
+        synchronized(specs) {
+            specs[key] = PausedDl(key, name, emptyList(), false, WebArgs(url, userAgent, cookie, referer, fileName, mime))
+        }
         setState(key, DlState.Resolving)
         startService()
         val job = scope.launch {
             val self = coroutineContext[Job]
             val partial = File(dir, "web_" + Integer.toHexString(url.hashCode()) + ".part")
+            var acquired = false
             try {
+                slots.acquire()
+                acquired = true
                 val client = OkHttpClient.Builder()
                     .followRedirects(true)
                     .connectTimeout(20, TimeUnit.SECONDS)
@@ -258,13 +357,17 @@ object DownloadCenter {
                 val b = Request.Builder().url(url).header("User-Agent", userAgent)
                 if (cookie.isNotBlank()) b.header("Cookie", cookie)
                 if (referer.isNotBlank()) b.header("Referer", referer)
+                val existing = if (partial.exists()) partial.length() else 0L
+                if (existing > 0) b.header("Range", "bytes=" + existing + "-")
                 client.newCall(b.build()).execute().use { resp ->
+                    if (resp.code == 416 && existing > 0) return@use // the part on disk is already complete
                     if (!resp.isSuccessful) throw IOException("Server said " + resp.code)
                     val body = resp.body ?: throw IOException("Empty response")
-                    val total = body.contentLength()
-                    var done = 0L
+                    val resumed = resp.code == 206
+                    val total = if (resumed) body.contentLength() + existing else body.contentLength()
+                    var done = if (resumed) existing else 0L
                     body.byteStream().use { input ->
-                        FileOutputStream(partial).use { out ->
+                        FileOutputStream(partial, resumed).use { out ->
                             val buf = ByteArray(128 * 1024)
                             var lastEmit = 0L
                             while (true) {
@@ -293,13 +396,15 @@ object DownloadCenter {
                 persist()
                 clearState(key)
             } catch (e: CancellationException) {
-                partial.delete()
+                if (!wasPaused(key)) partial.delete()
                 clearState(key)
                 throw e
             } catch (e: Exception) {
                 partial.delete()
                 clearState(key)
                 _failures.tryEmit(DownloadFailure(e.localizedMessage ?: "Download failed", ""))
+            } finally {
+                if (acquired) slots.release()
             }
         }
         track(key, job)
