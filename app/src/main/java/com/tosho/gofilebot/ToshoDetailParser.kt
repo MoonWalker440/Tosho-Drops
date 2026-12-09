@@ -3,7 +3,7 @@ package com.tosho.gofilebot
 import java.net.URI
 
 /** One file of a release: its AnimeTosho file page (where the media info lives). */
-data class DetailFile(val name: String, val url: String)
+data class DetailFile(val name: String, val url: String, val size: String = "")
 
 /** One block of media info, for example "Video #1" with rows like Codec / Resolution. */
 data class InfoSection(val title: String, val rows: List<Pair<String, String>>)
@@ -56,17 +56,37 @@ object ToshoDetailParser {
 
     private fun clean(html: String) = COMMENT.replace(SCRIPT_STYLE.replace(html, " "), " ")
 
-    /** The /file/ pages linked from a release page, in page order. */
+    private val VIDEO_SLUG = Regex("""(?i)[-_.](mkv|mp4|m4v|webm|avi|mov|ts|flv)\.\d+(?:[/?#]|$)""")
+    private val SIZE = Regex("""(?i)\(?\s*(\d+(?:[.,]\d+)?\s?[KMGT]i?B)\s*\)?""")
+
+    /**
+     * The release's own video file pages (not the subtitle / font / audio extractions), in page
+     * order, each with its size when the page shows one next to the name.
+     */
     fun files(html: String, base: String): List<DetailFile> {
+        val body = clean(html)
         val out = LinkedHashMap<String, DetailFile>()
-        for (m in ANCHOR.findAll(clean(html))) {
+        for (m in ANCHOR.findAll(body)) {
             val href = attr(m.groupValues[1], "href") ?: continue
             if (!href.contains("/file/")) continue
             val url = resolve(base, href) ?: continue
+            if (!VIDEO_SLUG.containsMatchIn(url)) continue
             if (out.containsKey(url)) continue
             val label = text(m.groupValues[2])
             val fromUrl = url.substringAfterLast("/file/").substringBeforeLast('.').replace('-', ' ')
-            out[url] = DetailFile(if (label.isNotBlank() && label.length > 3) label else fromUrl, url)
+            val after = text(body.substring(m.range.last + 1, minOf(body.length, m.range.last + 160)))
+            val size = SIZE.find(after.take(40))?.groupValues?.get(1)?.trim().orEmpty()
+            out[url] = DetailFile(if (label.length > 3) label else fromUrl, url, size)
+        }
+        if (out.isEmpty()) {
+            // No name ends in a video extension: fall back to the first file page.
+            for (m in ANCHOR.findAll(body)) {
+                val href = attr(m.groupValues[1], "href") ?: continue
+                if (!href.contains("/file/")) continue
+                val url = resolve(base, href) ?: continue
+                val label = text(m.groupValues[2])
+                return listOf(DetailFile(if (label.length > 3) label else "File", url))
+            }
         }
         return out.values.toList()
     }
@@ -113,86 +133,55 @@ object ToshoDetailParser {
         if (!out.containsKey(full)) out[full] = Shot(thumb, full)
     }
 
-    /** Media info of a file page: every table row with two or more cells, grouped under its heading. */
+    private val HEADER = Regex("""(?i)^(general|video|audio|text|image|menu|other)(\s*#\d+)?$""")
+    private val ROW = Regex("""^(.{1,70}?)\s+:\s?(.*)$""")
+
+    /**
+     * The real media info of a file page: the "Additional Info" block (General, Video, Audio, Text
+     * ...), one "Name : value" line per row. Everything else on the page (hashes, links, download
+     * boxes) is ignored.
+     */
     fun info(html: String): List<InfoSection> {
-        val body = clean(html)
+        var t = clean(html)
+        t = Regex("""(?i)<br\s*/?>""").replace(t, "\n")
+        t = Regex("""(?i)</(p|div|tr|li|pre|h[1-6]|table|td|th|code)>""").replace(t, "\n")
+        t = Regex("""<[^>]*>""").replace(t, "")
+        val lines = decode(t).split('\n').map { it.replace('\u00a0', ' ').trim() }
+
+        // Start at the first section title that is followed by a "Name : value" line.
+        var start = -1
+        for (i in lines.indices) {
+            if (!HEADER.matches(lines[i])) continue
+            val next = lines.drop(i + 1).firstOrNull { it.isNotEmpty() } ?: continue
+            if (ROW.matches(next)) { start = i; break }
+        }
+        if (start < 0) return emptyList()
+
         val sections = ArrayList<InfoSection>()
-        var title = "Info"
+        var title = ""
         var rows = ArrayList<Pair<String, String>>()
         fun flush() {
-            if (rows.isNotEmpty()) sections.add(InfoSection(title, rows))
+            if (title.isNotEmpty() && rows.isNotEmpty()) sections.add(InfoSection(title, rows))
             rows = ArrayList()
         }
-
-        var inRow = false
-        var cell: StringBuilder? = null
-        val cells = ArrayList<String>()
-        var headCell = false
-        var heading: String? = null
-        var headingBuf: StringBuilder? = null
-        var pre: StringBuilder? = null
-        var total = 0
-
-        for (m in TAG.findAll(body)) {
-            val tag = m.groupValues[2].lowercase()
-            if (tag.isEmpty()) {
-                val t = m.groupValues[4]
-                cell?.append(t)
-                headingBuf?.append(t)
-                pre?.append(t)
-                continue
-            }
-            val closing = m.groupValues[1] == "/"
-            when (tag) {
-                "tr" -> if (!closing) {
-                    inRow = true; cells.clear(); headCell = false
-                } else if (inRow) {
-                    inRow = false
-                    val c = cells.map { it }.filter { it.isNotBlank() }
-                    if (c.size >= 2) {
-                        rows.add(c[0].trimEnd(':').trim() to c.drop(1).joinToString(" "))
-                        total++
-                    } else if (c.size == 1) {
-                        if (headCell || c[0].length <= 40) {
-                            flush(); title = c[0].trimEnd(':').trim()
-                        } else {
-                            rows.add("" to c[0]); total++
-                        }
-                    }
-                }
-                "td", "th" -> if (!closing) {
-                    cell = StringBuilder()
-                    if (tag == "th") headCell = true
-                } else {
-                    cell?.let { cells.add(decode(WS.replace(it.toString(), " ")).trim()) }
-                    cell = null
-                }
-                "br" -> { cell?.append(" "); pre?.append("\n") }
-                "h1", "h2", "h3", "h4", "h5", "h6", "caption", "summary", "legend" ->
-                    if (!closing) headingBuf = StringBuilder() else {
-                        heading = headingBuf?.let { decode(WS.replace(it.toString(), " ")).trim() }
-                        headingBuf = null
-                        if (!heading.isNullOrBlank() && !inRow) { flush(); title = heading!! }
-                    }
-                "pre" -> if (!closing) pre = StringBuilder() else {
-                    val block = pre?.toString().orEmpty()
-                    pre = null
-                    val parsed = block.lines().map { decode(it).trim() }.filter { it.isNotEmpty() }
-                    if (parsed.isNotEmpty()) {
-                        flush()
-                        title = "Details"
-                        for (line in parsed) {
-                            val i = line.indexOf(':')
-                            if (i in 1..40) rows.add(line.substring(0, i).trim() to line.substring(i + 1).trim())
-                            else rows.add("" to line)
-                        }
-                        flush()
-                    }
+        var prevBlank = false
+        for (i in start until lines.size) {
+            val s = lines[i]
+            if (s.isEmpty()) { prevBlank = true; continue }
+            val header = HEADER.matches(s)
+            val row = ROW.matchEntire(s)
+            when {
+                header -> { flush(); title = s }
+                row != null -> rows.add(row.groupValues[1].trim() to row.groupValues[2].trim())
+                prevBlank -> break // the block is over
+                rows.isNotEmpty() -> {
+                    val last = rows.removeAt(rows.size - 1)
+                    rows.add(last.first to (last.second + " " + s).trim())
                 }
             }
-            if (total > 500) break
+            prevBlank = false
         }
         flush()
-        return sections.filter { it.rows.isNotEmpty() }
+        return sections
     }
 }
