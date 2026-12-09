@@ -9,6 +9,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -151,7 +153,7 @@ object NewsStore {
             val all = coroutineScope {
                 names.map { h ->
                     async {
-                        val r = NewsClient.load(h, instances)
+                        val r = NewsClient.load(c.applicationContext, h, instances)
                         if (r.isEmpty()) failed.add(h)
                         r
                     }
@@ -199,19 +201,49 @@ object NewsClient {
         }
     }
 
-    suspend fun load(handle: String, instances: List<String>): List<NewsPost> {
-        val syn = get("https://syndication.twitter.com/srv/timeline-profile/screen-name/$handle?showReplies=false", "text/html")
-        if (syn != null) {
-            val r = try { parseSyndication(syn, handle) } catch (e: Exception) { emptyList() }
-            if (r.isNotEmpty()) return r
-        }
-        for (inst in instances) {
+    /** One hidden browser at a time. */
+    private val webLock = Mutex()
+
+    suspend fun load(context: Context, handle: String, instances: List<String>): List<NewsPost> {
+        // The Nitter timeline is the real, newest-first list. X's embed timeline is only a cached,
+        // ranked sample (often weeks old), so it is the last resort.
+        // 1. fast: RSS from mirrors with plain requests
+        for (inst in instances.take(3)) {
             val xml = get("$inst/$handle/rss", "application/rss+xml,text/xml,*/*") ?: continue
             if (!xml.contains("<rss") && !xml.contains("<feed")) continue
             val r = try { parseRss(xml, handle, inst) } catch (e: Exception) { emptyList() }
             if (r.isNotEmpty()) return r
         }
-        return emptyList()
+        // 2. a hidden browser, which passes the bot checks that stop plain requests
+        val viaMirror = webLock.withLock {
+            for (inst in instances.take(5)) {
+                val page = NewsWeb.html(
+                    context, "$inst/$handle",
+                    done = { it.contains("timeline-item") },
+                    failed = { it.contains("error-panel") || it.contains("Instance has been rate limited") },
+                    timeoutMs = 25000L
+                ) ?: continue
+                val r = try { parseNitterHtml(page, handle, inst) } catch (e: Exception) { emptyList() }
+                if (r.isNotEmpty()) return@withLock r
+            }
+            emptyList<NewsPost>()
+        }
+        if (viaMirror.isNotEmpty()) return viaMirror
+        // 3. last resort: X's embed timeline
+        val syn = get("https://syndication.twitter.com/srv/timeline-profile/screen-name/$handle?showReplies=false", "text/html")
+        if (syn != null) {
+            val r = try { parseSyndication(syn, handle) } catch (e: Exception) { emptyList() }
+            if (r.isNotEmpty()) return r
+        }
+        return webLock.withLock {
+            val synWeb = NewsWeb.html(
+                context, "https://syndication.twitter.com/srv/timeline-profile/screen-name/$handle?showReplies=false",
+                done = { it.contains("__NEXT_DATA__") && it.contains("\"entries\"") },
+                failed = { it.contains("Rate limit exceeded") },
+                timeoutMs = 15000L
+            )
+            if (synWeb != null) try { parseSyndication(synWeb, handle) } catch (e: Exception) { emptyList() } else emptyList()
+        }
     }
 
     // ---------------------------------------------------------------- X embed timeline
@@ -308,13 +340,13 @@ object NewsClient {
             val creator = tag(body, "dc:creator").orEmpty().trimStart('@')
             val html = tag(body, "description").orEmpty()
             val images = ArrayList<String>()
-            for (m in Regex("<img[^>]+src=\"([^\"]+)\"").findAll(html)) images.add(absolute(m.groupValues[1], instance))
+            for (m in Regex("<img[^>]+src=\"([^\"]+)\"").findAll(html)) images.add(unproxy(m.groupValues[1], instance))
             var video: String? = null
             var poster: String? = null
             val vm = Regex("<video[^>]*?(?:poster=\"([^\"]*)\")?[^>]*>(.*?)</video>", RegexOption.DOT_MATCHES_ALL).find(html)
             if (vm != null) {
-                poster = vm.groupValues[1].takeIf { it.isNotBlank() }?.let { absolute(it, instance) }
-                video = Regex("src=\"([^\"]+)\"").find(vm.value)?.groupValues?.get(1)?.let { absolute(it, instance) }
+                poster = vm.groupValues[1].takeIf { it.isNotBlank() }?.let { unproxy(it, instance) }
+                video = Regex("src=\"([^\"]+)\"").find(vm.value)?.groupValues?.get(1)?.let { unproxy(it, instance) }
                 if (poster != null) images.remove(poster)
             }
             val text = unescape(
@@ -328,13 +360,72 @@ object NewsClient {
             val who = creator.ifBlank { handle }
             out.add(
                 NewsPost(
-                    id = id, handle = who, name = displayName, avatar = absolute(avatar, instance), text = text,
+                    id = id, handle = who, name = displayName, avatar = unproxy(avatar, instance), text = text,
                     time = time, images = images.distinct(), videoUrl = video, videoPoster = poster,
                     url = "https://x.com/$who/status/$id"
                 )
             )
         }
         return out
+    }
+
+    // ---------------------------------------------------------------- Nitter page
+
+    internal fun parseNitterHtml(html: String, handle: String, instance: String): List<NewsPost> {
+        val out = ArrayList<NewsPost>()
+        val blocks = html.split("class=\"timeline-item").drop(1)
+        for (raw in blocks) {
+            val block = raw.substringBefore("<div class=\"quote")
+            val link = Regex("class=\"tweet-link\" href=\"/([^/\"]+)/status/(\\d+)").find(raw) ?: continue
+            val user = link.groupValues[1]
+            val id = link.groupValues[2]
+            val name = Regex("class=\"fullname\"[^>]*>(.*?)</a>", RegexOption.DOT_MATCHES_ALL).find(raw)
+                ?.groupValues?.get(1)?.replace(Regex("<[^>]+>"), "")?.let { unescape(it).trim() }.orEmpty().ifBlank { user }
+            val avatar = Regex("class=\"tweet-avatar\".*?<img[^>]*src=\"([^\"]+)\"", RegexOption.DOT_MATCHES_ALL)
+                .find(raw)?.groupValues?.get(1)?.let { unproxy(it, instance) }.orEmpty()
+            val content = Regex("class=\"tweet-content media-body\"[^>]*>(.*?)</div>", RegexOption.DOT_MATCHES_ALL)
+                .find(block)?.groupValues?.get(1).orEmpty()
+            val text = unescape(
+                content.replace(Regex("<br\\s*/?>"), "\n").replace(Regex("<[^>]+>"), "")
+            ).trim()
+            val images = Regex("class=\"still-image\" href=\"([^\"]+)\"").findAll(block)
+                .map { unproxy(it.groupValues[1], instance) }.filter { it.isNotBlank() }.distinct().toList()
+            var video: String? = null
+            var poster: String? = null
+            val vm = Regex("<video[^>]*>(.*?)</video>", RegexOption.DOT_MATCHES_ALL).find(block)
+            if (vm != null) {
+                val tagText = vm.value
+                poster = Regex("poster=\"([^\"]+)\"").find(tagText)?.groupValues?.get(1)?.let { unproxy(it, instance) }
+                val srcs = Regex("(?:data-url|src)=\"([^\"]+)\"").findAll(tagText).map { unproxy(it.groupValues[1], instance) }.toList()
+                video = srcs.firstOrNull { it.contains(".mp4") } ?: srcs.firstOrNull()
+            }
+            out.add(
+                NewsPost(
+                    id = id, handle = user, name = name, avatar = avatar, text = text, time = snowflake(id),
+                    images = images.filter { it != poster }, videoUrl = video, videoPoster = poster,
+                    url = "https://x.com/$user/status/$id"
+                )
+            )
+        }
+        return out
+    }
+
+    /** Mirrors wrap X's pictures and videos in their own address; this finds the original again. */
+    internal fun unproxy(u0: String, instance: String): String {
+        val u = unescape(u0)
+        val tail = when {
+            u.contains("/video/") -> u.substringAfter("/video/").substringAfter('/')
+            u.contains("/pic/") -> u.substringAfter("/pic/").removePrefix("orig/").removePrefix("enc/")
+            else -> return absolute(u, instance)
+        }
+        val dec = try { java.net.URLDecoder.decode(tail, "UTF-8") } catch (e: Exception) { return absolute(u, instance) }
+        return when {
+            dec.startsWith("http") -> dec
+            dec.startsWith("media/") || dec.startsWith("tweet_video_thumb/") || dec.startsWith("ext_tw_video_thumb/") ||
+                dec.startsWith("amplify_video_thumb/") -> "https://pbs.twimg.com/" + dec + (if (dec.contains('?')) "" else "?name=large")
+            dec.contains(".twimg.com") -> "https://" + dec
+            else -> absolute(u, instance)
+        }
     }
 
     private fun absolute(u: String, instance: String): String {
