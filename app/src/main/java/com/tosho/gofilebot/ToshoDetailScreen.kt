@@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -132,6 +133,10 @@ fun ToshoDetailScreen(pageUrl: String, title: String, onClose: () -> Unit) {
     var files by remember(pageUrl) { mutableStateOf<Loaded<List<DetailFile>>>(Loaded.Loading) }
     var shots by remember(pageUrl) { mutableStateOf<Loaded<List<Shot>>>(Loaded.Loading) }
     var zoom by remember { mutableStateOf<Shot?>(null) }
+    var mal by remember(pageUrl) { mutableStateOf<MalInfo?>(null) }
+    val show = remember(title) { Rules.showOf(title) }
+    val following = Rules.isFollowing(title)
+    LaunchedEffect(show) { mal = MalClient.lookup(show) }
 
     LaunchedEffect(pageUrl) {
         val html = DetailNet.page(pageUrl)
@@ -170,6 +175,20 @@ fun ToshoDetailScreen(pageUrl: String, title: String, onClose: () -> Unit) {
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (show.isNotBlank()) item(key = "follow") {
+                    Text(
+                        if (following) "\u2713 Following " + show else "Follow " + show + " (notify me of new episodes)",
+                        color = if (following) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (following) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
+                            .clickable { if (following) Rules.unfollow(title) else Rules.follow(title) }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                }
+                mal?.let { m -> item(key = "mal") { MalCard(m) } }
                 item { SectionHeader("File info") }
                 when (val f = files) {
                     is Loaded.Loading -> item { Busy() }
@@ -320,6 +339,51 @@ private fun ShotImage(shot: Shot, onClick: () -> Unit) {
             b != null -> Image(b.asImageBitmap(), "Screenshot", modifier = Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth)
             failed -> Text("Could not load this picture", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             else -> CircularProgressIndicator(modifier = Modifier.width(26.dp).height(26.dp), strokeWidth = 3.dp)
+        }
+    }
+}
+
+/** Poster, score and synopsis from MyAnimeList; tap the text to read more. */
+@Composable
+private fun MalCard(m: MalInfo) {
+    var poster by remember(m.imageUrl) { mutableStateOf<Bitmap?>(null) }
+    var more by remember(m.url) { mutableStateOf(false) }
+    LaunchedEffect(m.imageUrl) { if (m.imageUrl.isNotBlank()) poster = DetailNet.image(m.imageUrl) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(14.dp))
+            .padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        val p = poster
+        Box(
+            modifier = Modifier
+                .width(84.dp)
+                .height(120.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surface),
+            contentAlignment = Alignment.Center
+        ) {
+            if (p != null) Image(p.asImageBitmap(), m.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text("MyAnimeList", color = MaterialTheme.colorScheme.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text(m.title, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 2)
+            val facts = listOfNotNull(
+                m.score?.let { "\u2605 " + it },
+                m.episodes?.let { "$it eps" },
+                m.status.takeIf { it.isNotBlank() }
+            ).joinToString("  \u00b7  ")
+            if (facts.isNotEmpty()) Text(facts, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            if (m.synopsis.isNotBlank()) {
+                Text(
+                    m.synopsis,
+                    fontSize = 12.sp,
+                    maxLines = if (more) 40 else 4,
+                    modifier = Modifier.padding(top = 4.dp).clickable { more = !more }
+                )
+            }
         }
     }
 }
