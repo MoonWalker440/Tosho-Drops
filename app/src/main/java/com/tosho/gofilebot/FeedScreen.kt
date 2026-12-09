@@ -246,6 +246,7 @@ private fun FeedCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
+                    .tap { ReleaseDetail.open(item.toshoUrl, item.title) }
                     .padding(end = 4.dp)
             )
             BookmarkButton(item, colors)
