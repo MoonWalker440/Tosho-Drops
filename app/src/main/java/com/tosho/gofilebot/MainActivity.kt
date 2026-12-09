@@ -350,6 +350,10 @@ fun MainScreen(dataStore: DataStoreManager) {
             )
         }
 
+        ReleaseDetail.url?.let { u ->
+            ToshoDetailScreen(pageUrl = u, title = ReleaseDetail.title, onClose = { ReleaseDetail.close() })
+        }
+
         InAppBrowser.url?.let { u ->
             BrowserScreen(startUrl = u, onClose = { InAppBrowser.close() }, onPlay = { path -> play(path) })
         }
