@@ -53,11 +53,11 @@ class ToshoScanWorker(
             }
             // Auto-download is separate from the bot: it ignores the posting hours.
             try {
-                runAutoDownload()
+                runWatcher()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                dataStore.appendLog("Auto-download error: " + (e.localizedMessage ?: "error"))
+                dataStore.appendLog("Watcher error: " + (e.localizedMessage ?: "error"))
             }
             r
         }
@@ -73,11 +73,35 @@ class ToshoScanWorker(
         return result
     }
 
-    /** Starts downloads for new releases whose title or ripper matches a rule from Settings. */
-    private suspend fun runAutoDownload() {
-        if (!dataStore.autoActive()) return
+    /** True when the phone meets the Wi-Fi / charging conditions chosen for auto-downloads. */
+    private suspend fun autoConditionsOk(): Boolean {
+        if (dataStore.autoWifiFlow.first()) {
+            val cm = applicationContext.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            if (cm.isActiveNetworkMetered) return false
+        }
+        if (dataStore.autoChargingFlow.first()) {
+            val i = applicationContext.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+            val plugged = i?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+            if (plugged == 0) return false
+        }
+        return true
+    }
+
+    /**
+     * One pass over new releases for two jobs: notify about episodes of followed shows, and start
+     * downloads for releases that match the auto-download rules from Settings.
+     */
+    private suspend fun runWatcher() {
+        val autoOn = dataStore.autoActive()
+        val followOn = dataStore.followActive()
+        if (!autoOn && !followOn) return
+
         val rippers = dataStore.autoRippersFlow.first().map { ReleaseNotifier.normName(it) }.filter { it.isNotEmpty() }
         val titles = dataStore.autoTitlesFlow.first().map { ReleaseNotifier.normName(it) }.filter { it.isNotEmpty() }
+        val both = dataStore.autoBothFlow.first()
+        val quality = dataStore.autoQualityFlow.first()
+        val skipDup = dataStore.autoSkipDupFlow.first()
+        val followed = dataStore.followedFlow.first().map { ReleaseNotifier.normName(it) }.toSet()
 
         val seen = dataStore.getAutoSeen()
         val pending = dataStore.getAutoPending()
@@ -88,7 +112,7 @@ class ToshoScanWorker(
         else toshoApi.fetchNewFeedIds(seen, ScanSchedule.pagesFor(dataStore.scanIntervalHoursFlow.first()))
         if (firstRun) {
             ids.forEach { dataStore.markAutoSeen(it) }
-            dataStore.appendLog("Auto-download ready. It will take releases that come from now on.")
+            dataStore.appendLog("Watcher ready. It handles releases that come from now on.")
             return
         }
 
@@ -97,20 +121,57 @@ class ToshoScanWorker(
         if (toCheck.isEmpty()) return
 
         try { DownloadCenter.init(applicationContext) } catch (e: Exception) { }
-        try { setForeground(createForegroundInfo()) } catch (e: Exception) { }
+        val conditionsOk = !autoOn || autoConditionsOk()
+        if (autoOn && !conditionsOk) dataStore.appendLog("Auto-download is waiting for Wi-Fi / charging.")
+        val followSeen = if (followOn) dataStore.getFollowSeen() else emptySet()
+        val haveKeys = DownloadCenter.videos.value.mapNotNull { TitleParser.episodeKey(it.title) }.toMutableSet()
 
         var started = 0
+        var foreground = false
         for (id in toCheck) {
             try {
                 val meta = toshoApi.fetchMeta(id) ?: continue
-                val titleKey = ReleaseNotifier.normName(meta.title)
-                val matches = titles.any { titleKey.contains(it) } ||
-                    rippers.any { it == ReleaseNotifier.normName(meta.uploader) }
-                if (!matches || meta.status.lowercase() in BAD_STATUSES) {
+
+                // Followed shows: tell the user once, whatever happens to the download.
+                if (followOn && id !in followSeen &&
+                    ReleaseNotifier.normName(TitleParser.showName(meta.title)) in followed &&
+                    meta.status.lowercase() !in BAD_STATUSES
+                ) {
+                    Notices.followedEpisode(applicationContext, id, TitleParser.showName(meta.title), meta.title, meta.size)
+                    dataStore.markFollowSeen(id)
+                }
+
+                if (!autoOn) {
                     dataStore.markAutoSeen(id)
                     continue
                 }
+
+                val titleKey = ReleaseNotifier.normName(meta.title)
+                val matchTitle = titles.any { titleKey.contains(it) }
+                val matchRipper = rippers.any { it == ReleaseNotifier.normName(meta.uploader) }
+                val matches = if (both && titles.isNotEmpty() && rippers.isNotEmpty()) matchTitle && matchRipper
+                else matchTitle || matchRipper
+                var ok = matches && meta.status.lowercase() !in BAD_STATUSES
+                if (ok && quality.isNotBlank()) {
+                    val res = TitleParser.parse(meta.title, "").tags
+                        .firstOrNull { it.kind == TagKind.RESOLUTION }?.text?.trimStart('#').orEmpty()
+                    ok = res.equals(quality, true) || (quality == "2160p" && res.equals("4K", true))
+                }
+                val epKey = TitleParser.episodeKey(meta.title)
+                if (ok && skipDup && epKey != null && epKey in haveKeys) {
+                    dataStore.appendLog("Skipped (already have this episode): " + meta.title.take(40))
+                    ok = false
+                }
+                if (!ok) {
+                    dataStore.markAutoSeen(id)
+                    continue
+                }
+
                 val firstSeen = pending[id]
+                if (!conditionsOk) {
+                    if (firstSeen == null) dataStore.addAutoPending(id)
+                    continue
+                }
                 if (firstSeen != null && System.currentTimeMillis() - firstSeen > PENDING_TTL_MS) {
                     dataStore.markAutoSeen(id)
                     dataStore.appendLog("Auto-download gave up waiting for Gofile (#" + id + ")")
@@ -121,8 +182,13 @@ class ToshoScanWorker(
                     is PageResult.NotCached -> dataStore.markAutoSeen(id)
                     is PageResult.NotReady -> if (firstSeen == null) dataStore.addAutoPending(id)
                     is PageResult.Links -> {
-                        DownloadCenter.start(id, meta.title, page.links.map { it.url })
+                        if (!foreground) {
+                            try { setForeground(createForegroundInfo()) } catch (e: Exception) { }
+                            foreground = true
+                        }
+                        DownloadCenter.start(id, meta.title, page.links.map { it.url }, notifyDone = true)
                         dataStore.markAutoSeen(id)
+                        if (epKey != null) haveKeys.add(epKey)
                         started++
                         dataStore.appendLog("Auto-download: " + meta.title.take(42))
                     }
@@ -130,7 +196,7 @@ class ToshoScanWorker(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                dataStore.appendLog("Auto-download error on #" + id + ": " + (e.localizedMessage ?: "Network issue"))
+                dataStore.appendLog("Watcher error on #" + id + ": " + (e.localizedMessage ?: "Network issue"))
             }
             delay(350)
         }
