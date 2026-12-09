@@ -82,6 +82,10 @@ class MainActivity : ComponentActivity() {
         )
         DownloadCenter.init(applicationContext)
         BookmarkStore.init(applicationContext)
+        val shared = DataStoreManager(applicationContext)
+        PlaybackStore.init(shared)
+        Rules.init(shared)
+        handleLaunchIntent(intent)
 
         // If the bot is on, make sure the next check is planned (e.g. after a phone restart).
         lifecycleScope.launch {
@@ -121,6 +125,39 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    // A tap on a "download finished" notification asks the player to open that file.
+    private fun handleLaunchIntent(i: android.content.Intent?) {
+        val path = i?.getStringExtra(Notices.EXTRA_PLAY_PATH) ?: return
+        LaunchRequest.playPath = path
+        i.removeExtra(Notices.EXTRA_PLAY_PATH)
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        handleLaunchIntent(intent)
+    }
+
+    // Leaving the app while a video plays keeps it going in a small floating window.
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Pip.playerActive && Pip.playing) {
+            try {
+                enterPictureInPictureMode(
+                    android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational(16, 9)).build()
+                )
+            } catch (e: Exception) {
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: android.content.res.Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        Pip.inPip = isInPictureInPictureMode
     }
 }
 
@@ -191,6 +228,15 @@ fun MainScreen(dataStore: DataStoreManager) {
 
     BackHandler(enabled = drawerState.isOpen) {
         scope.launch { drawerState.close() }
+    }
+
+    // A finished-download notification was tapped: play that file.
+    val launchPath = LaunchRequest.playPath
+    LaunchedEffect(launchPath) {
+        if (launchPath != null) {
+            LaunchRequest.playPath = null
+            play(launchPath)
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
