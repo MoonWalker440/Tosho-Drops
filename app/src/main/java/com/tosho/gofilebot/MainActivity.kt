@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RssFeed
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -163,6 +164,7 @@ class MainActivity : ComponentActivity() {
 
 private enum class Page(val key: String, val label: String, val icon: ImageVector) {
     BOT("bot", "Tosho Bot", Icons.Rounded.SmartToy),
+    NEWS("news", "Anime News", Icons.Rounded.Newspaper),
     FEED("feed", "Animetosho Feed", Icons.Rounded.RssFeed),
     DOWNLOADS("downloads", "Downloads", Icons.Rounded.Download),
     BOOKMARKS("bookmarks", "Bookmarks", Icons.Rounded.Bookmarks),
@@ -370,6 +372,7 @@ fun MainScreen(dataStore: DataStoreManager) {
                     Box(modifier = Modifier.padding(padding).fillMaxSize()) {
                         when (page) {
                             Page.BOT -> BotScreen(dataStore)
+                            Page.NEWS -> NewsScreen()
                             Page.FEED -> FeedScreen(
                                 controller = feedController,
                                 onPlay = play
