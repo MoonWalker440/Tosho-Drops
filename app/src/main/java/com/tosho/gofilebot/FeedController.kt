@@ -104,7 +104,7 @@ class FeedController(private val scope: CoroutineScope) {
 
     val filtersActive: Boolean get() = resFilter.isNotEmpty() || dualOnly || gofileOnly
 
-    fun setResFilter(v: String) { resFilter = if (resFilter == v) "" else v; searchPages = 0 }
+    fun toggleRes(v: String) { resFilter = if (resFilter == v) "" else v; searchPages = 0 }
     fun toggleDual() { dualOnly = !dualOnly; searchPages = 0 }
     fun toggleGofile() { gofileOnly = !gofileOnly; searchPages = 0 }
 
