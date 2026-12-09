@@ -87,6 +87,18 @@ object TitleParser {
         return TitleInfo(tags, name, mdlSearch(name), malSearch(name))
     }
 
+    private val EP_SXE = Regex("""(?i)\bS(\d{1,2})\s*E(\d{1,4})\b""")
+    private val EP_DASH = Regex("""(?i)\s-\s*(\d{1,4})(?:v\d)?\b""")
+
+    /** Identifies one episode of one show, e.g. "blackclover|s02e10". Null when the title has no episode. */
+    fun episodeKey(title: String): String? {
+        val show = showName(title).filter { it.isLetterOrDigit() }.lowercase()
+        if (show.isEmpty()) return null
+        EP_SXE.find(title)?.let { return show + "|s" + it.groupValues[1].toInt() + "e" + it.groupValues[2].toInt() }
+        EP_DASH.find(title)?.let { return show + "|e" + it.groupValues[1].toInt() }
+        return null
+    }
+
     /** "Black Clover" out of "[SubsNoJutsu] Black Clover - S02E10 (1080p ...) [975E7ADC]". */
     fun showName(title: String): String {
         var t = title.replace(BRACKETS, " ").replace(PARENS, " ").replace('_', ' ')
