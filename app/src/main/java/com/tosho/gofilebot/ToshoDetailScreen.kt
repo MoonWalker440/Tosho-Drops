@@ -176,7 +176,7 @@ fun ToshoDetailScreen(pageUrl: String, title: String, onClose: () -> Unit) {
                     is Loaded.Failed -> item { Note("Could not load the page. Check your connection.") }
                     is Loaded.Done -> {
                         if (f.value.isEmpty()) item { Note("No file pages found for this release.") }
-                        items(f.value, key = { it.url }) { file -> FileInfoBar(file, startOpen = f.value.size == 1) }
+                        items(f.value, key = { it.url }) { file -> FileInfoBar(file) }
                     }
                 }
 
@@ -231,12 +231,11 @@ private fun Note(text: String) {
 
 /** One file: a bar that expands to show its media info (loaded the first time it opens). */
 @Composable
-private fun FileInfoBar(file: DetailFile, startOpen: Boolean) {
+private fun FileInfoBar(file: DetailFile) {
     var open by remember(file.url) { mutableStateOf(false) }
     var info by remember(file.url) { mutableStateOf<Loaded<List<InfoSection>>>(Loaded.Loading) }
     var started by remember(file.url) { mutableStateOf(false) }
 
-    LaunchedEffect(file.url) { if (startOpen) open = true }
     LaunchedEffect(open) {
         if (open && !started) {
             started = true
@@ -255,7 +254,7 @@ private fun FileInfoBar(file: DetailFile, startOpen: Boolean) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                file.name,
+                if (file.size.isNotBlank()) file.name + " (" + file.size + ")" else file.name,
                 modifier = Modifier.weight(1f),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -269,7 +268,7 @@ private fun FileInfoBar(file: DetailFile, startOpen: Boolean) {
                     is Loaded.Loading -> Busy()
                     is Loaded.Failed -> Note("Could not load the file info.")
                     is Loaded.Done -> {
-                        if (i.value.isEmpty()) Note("No file info found on this page.")
+                        if (i.value.isEmpty()) Note("No media info found on this file page.")
                         i.value.forEach { section ->
                             Text(
                                 section.title,
@@ -283,12 +282,12 @@ private fun FileInfoBar(file: DetailFile, startOpen: Boolean) {
                                     if (k.isNotEmpty()) {
                                         Text(
                                             k,
-                                            modifier = Modifier.width(110.dp),
+                                            modifier = Modifier.weight(0.42f).padding(end = 8.dp),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             fontSize = 12.sp
                                         )
                                     }
-                                    Text(v, modifier = Modifier.weight(1f), fontSize = 12.sp)
+                                    Text(v, modifier = Modifier.weight(0.58f), fontSize = 12.sp)
                                 }
                             }
                         }
