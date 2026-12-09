@@ -137,7 +137,7 @@ class ToshoApiClient {
                 .replace("animetosho.org", "animetosho.net")
 
             val nyaaUrl = nyaaOf(obj)
-            val group = Regex("""^\[([^\]]+)\]""").find(title.trim())?.groupValues?.get(1)?.trim()
+            val group = TitleParser.groupOf(title)
             val submitter = obj.optJSONObject("nyaa_info")?.optString("submitter", "")?.trim().orEmpty()
             val uploader = group
                 ?: submitter.takeIf { it.isNotBlank() && it != "Anonymous" }
@@ -206,13 +206,10 @@ class ToshoApiClient {
     }
 
     private fun extractUploader(title: String, json: JSONObject): String {
-        val nyaaInfo = json.optJSONObject("nyaa_info")
-        val submitter = nyaaInfo?.optString("submitter", "") ?: ""
-        if (submitter.isNotBlank() && submitter != "Anonymous") {
-            return submitter.trim()
-        }
-        val bracketRegex = Regex("""^\[([^\]]+)\]""")
-        val bracketMatch = bracketRegex.find(title.trim())
-        return bracketMatch?.groupValues?.get(1)?.trim() ?: "Unknown"
+        // The group named in the title wins: it is the real ripper, at the start or the end.
+        TitleParser.groupOf(title)?.let { return it }
+        val submitter = json.optJSONObject("nyaa_info")?.optString("submitter", "") ?: ""
+        if (submitter.isNotBlank() && submitter != "Anonymous") return submitter.trim()
+        return "Unknown"
     }
 }
