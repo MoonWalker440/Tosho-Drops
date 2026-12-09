@@ -89,6 +89,9 @@ fun SettingsScreen(dataStore: DataStoreManager) {
         SectionTitle("New release alerts")
         AlertsCard(dataStore)
 
+        SectionTitle("Auto-download")
+        AutoDownloadCard(dataStore)
+
         SectionTitle("Downloads")
         DownloadsCard(dataStore)
 
@@ -344,5 +347,126 @@ private fun DownloadsCard(dataStore: DataStoreManager) {
             ),
             shape = RoundedCornerShape(14.dp)
         ) { Text("Clean up now", fontWeight = FontWeight.Bold) }
+    }
+}
+
+/** Two boxes of rules: rippers and titles. A new release that matches either is downloaded on its own. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun AutoDownloadCard(dataStore: DataStoreManager) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val enabled by dataStore.autoEnabledFlow.collectAsState(initial = false)
+    val rippers by dataStore.autoRippersFlow.collectAsState(initial = emptySet())
+    val titles by dataStore.autoTitlesFlow.collectAsState(initial = emptySet())
+
+    fun commit(change: suspend () -> Unit) {
+        scope.launch {
+            change()
+            ToshoScanWorker.refreshSchedule(context, dataStore)
+        }
+    }
+
+    @Composable
+    fun RuleBox(heading: String, hint: String, label: String, items: Set<String>, isRipper: Boolean) {
+        var input by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+        Text(heading, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+        Text(hint, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.material3.OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                label = { Text(label) },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            Button(
+                onClick = {
+                    val v = input
+                    input = ""
+                    commit { dataStore.addAutoRule(isRipper, v) }
+                },
+                enabled = input.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                shape = RoundedCornerShape(14.dp)
+            ) { Text("Add", fontWeight = FontWeight.Bold) }
+        }
+        if (items.isNotEmpty()) {
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items.sorted().forEach { name ->
+                    Text(
+                        name + "  \u2715",
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.primary)
+                            .clickable { commit { dataStore.removeAutoRule(isRipper, name) } }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    SettingsCard {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Auto-download new releases", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "When a new release matches a ripper or a title below, it is downloaded by itself, even when the app is closed.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
+                }
+                androidx.compose.material3.Switch(
+                    checked = enabled,
+                    onCheckedChange = { on -> commit { dataStore.setAutoEnabled(on) } }
+                )
+            }
+
+            RuleBox(
+                heading = "Rippers",
+                hint = "Every new release from this uploader is downloaded.",
+                label = "Ripper (e.g. Erai-raws)",
+                items = rippers,
+                isRipper = true
+            )
+            RuleBox(
+                heading = "Titles",
+                hint = "A new release whose title contains this text is downloaded. Include the ripper to be exact, like [Buzz-Subs] Black Clover.",
+                label = "Title (e.g. [Buzz-Subs] Black Clover)",
+                items = titles,
+                isRipper = false
+            )
+
+            Text(
+                "Checks use the interval set under Tosho Bot > Schedule. For downloads outside the app, allow " +
+                    "notifications and set the app's battery to Unrestricted. Only releases that appear after you " +
+                    "turn this on are downloaded.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp
+            )
+            Button(
+                onClick = {
+                    context.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + context.packageName))
+                    )
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.primary
+                ),
+                shape = RoundedCornerShape(14.dp)
+            ) { Text("App battery settings", fontWeight = FontWeight.Bold) }
+        }
     }
 }
