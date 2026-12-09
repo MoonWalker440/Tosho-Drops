@@ -41,6 +41,29 @@ object TitleParser {
         """(?i)(\s-\s*\d{1,4}(v\d)?\b|\bS\d{1,2}\s*E\d{1,4}\b|\bS\d{1,2}\b|\bSeason\s*\d+|\b(EP?|Episode)\s*\d{1,4}\b|\b\d{3,4}p\b|\b(WEB|BD|BluRay|HDTV|DVD)\b|\bx\.?26[45]\b|\bHEVC\b|\bBatch\b|\bComplete\b)"""
     )
 
+    private val LEADING_GROUP = Regex("""^\[([^\]]+)\]""")
+    private val TRAILING_NOTE = Regex("""\s*(\([^()]*\)|\[[^\]]*\])\s*$""")
+    private val GROUP_TOKEN = Regex("""^[A-Za-z0-9._]*(?:\d|hevc|avc|rip|ray|dl|flac|opus|aac|ddp?|av1)[A-Za-z0-9._]*-([A-Za-z0-9][A-Za-z0-9_.]*(?:-[A-Za-z0-9_]+)?)$""", RegexOption.IGNORE_CASE)
+
+    /**
+     * The release group named in a title: "[Group] ..." at the start, or "...H.264-GROUP" at the
+     * end (optionally followed by a "(notes)" or "[hash]"). Null when the title names none.
+     */
+    fun groupOf(title: String): String? {
+        val t = title.trim()
+        LEADING_GROUP.find(t)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        var rest = t
+        var guard = 0
+        while (guard++ < 4) {
+            val m = TRAILING_NOTE.find(rest) ?: break
+            rest = rest.substring(0, m.range.first).trimEnd()
+        }
+        val last = rest.substringAfterLast(' ')
+        val g = GROUP_TOKEN.matchEntire(last)?.groupValues?.get(1) ?: return null
+        if (g.all { it.isDigit() } || g.length > 30) return null
+        return g
+    }
+
     fun parse(title: String, uploader: String): TitleInfo {
         val tags = ArrayList<TitleTag>()
 
