@@ -19,6 +19,7 @@ import androidx.work.workDataOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.TimeUnit
@@ -39,7 +40,10 @@ class ToshoScanWorker(
         // Only one scan may run at a time. Two scans running together was the main
         // reason the same release got posted twice.
         val result = scanMutex.withLock {
-            if (!manual && window.enabled && !ScanSchedule.isInWindow(window, System.currentTimeMillis())) {
+            val botWork = dataStore.isRunningFlow.first() || dataStore.notificationsActive() || manual
+            val r = if (!botWork) {
+                Result.success()
+            } else if (!manual && window.enabled && !ScanSchedule.isInWindow(window, System.currentTimeMillis())) {
                 dataStore.appendLog(
                     "Outside posting hours (" + ScanSchedule.formatRange(window) + "). Releases will wait."
                 )
@@ -47,10 +51,19 @@ class ToshoScanWorker(
             } else {
                 runScan(manual)
             }
+            // Auto-download is separate from the bot: it ignores the posting hours.
+            try {
+                runAutoDownload()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                dataStore.appendLog("Auto-download error: " + (e.localizedMessage ?: "error"))
+            }
+            r
         }
 
         // Plan the next check (one interval from now, or when the posting hours open).
-        if (result !is Result.Failure && (dataStore.isRunningFlow.first() || dataStore.notificationsActive())) {
+        if (result !is Result.Failure && dataStore.scansNeeded()) {
             try {
                 scheduleNext(applicationContext, dataStore)
             } catch (e: Exception) {
@@ -58,6 +71,77 @@ class ToshoScanWorker(
             }
         }
         return result
+    }
+
+    /** Starts downloads for new releases whose title or ripper matches a rule from Settings. */
+    private suspend fun runAutoDownload() {
+        if (!dataStore.autoActive()) return
+        val rippers = dataStore.autoRippersFlow.first().map { ReleaseNotifier.normName(it) }.filter { it.isNotEmpty() }
+        val titles = dataStore.autoTitlesFlow.first().map { ReleaseNotifier.normName(it) }.filter { it.isNotEmpty() }
+
+        val seen = dataStore.getAutoSeen()
+        val pending = dataStore.getAutoPending()
+        val firstRun = seen.isEmpty() && pending.isEmpty()
+
+        // First run: only note what is already there, so old releases are never downloaded.
+        val ids = if (firstRun) toshoApi.fetchLatestFeedIds()
+        else toshoApi.fetchNewFeedIds(seen, ScanSchedule.pagesFor(dataStore.scanIntervalHoursFlow.first()))
+        if (firstRun) {
+            ids.forEach { dataStore.markAutoSeen(it) }
+            dataStore.appendLog("Auto-download ready. It will take releases that come from now on.")
+            return
+        }
+
+        val toCheck = (pending.keys + ids).filterNot { seen.contains(it) }.distinct()
+            .sortedBy { it.toLongOrNull() ?: Long.MAX_VALUE }.takeLast(MAX_PER_SCAN)
+        if (toCheck.isEmpty()) return
+
+        try { DownloadCenter.init(applicationContext) } catch (e: Exception) { }
+        try { setForeground(createForegroundInfo()) } catch (e: Exception) { }
+
+        var started = 0
+        for (id in toCheck) {
+            try {
+                val meta = toshoApi.fetchMeta(id) ?: continue
+                val titleKey = ReleaseNotifier.normName(meta.title)
+                val matches = titles.any { titleKey.contains(it) } ||
+                    rippers.any { it == ReleaseNotifier.normName(meta.uploader) }
+                if (!matches || meta.status.lowercase() in BAD_STATUSES) {
+                    dataStore.markAutoSeen(id)
+                    continue
+                }
+                val firstSeen = pending[id]
+                if (firstSeen != null && System.currentTimeMillis() - firstSeen > PENDING_TTL_MS) {
+                    dataStore.markAutoSeen(id)
+                    dataStore.appendLog("Auto-download gave up waiting for Gofile (#" + id + ")")
+                    continue
+                }
+                val page = toshoApi.fetchPage(meta.postUrl) ?: continue
+                when (page) {
+                    is PageResult.NotCached -> dataStore.markAutoSeen(id)
+                    is PageResult.NotReady -> if (firstSeen == null) dataStore.addAutoPending(id)
+                    is PageResult.Links -> {
+                        DownloadCenter.start(id, meta.title, page.links.map { it.url })
+                        dataStore.markAutoSeen(id)
+                        started++
+                        dataStore.appendLog("Auto-download: " + meta.title.take(42))
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                dataStore.appendLog("Auto-download error on #" + id + ": " + (e.localizedMessage ?: "Network issue"))
+            }
+            delay(350)
+        }
+
+        // Stay alive (with the notification) until the downloads finish.
+        if (started > 0) {
+            delay(3000)
+            withTimeoutOrNull(3L * 60L * 60L * 1000L) {
+                while (DownloadCenter.active.value.keys.any { !it.startsWith("web:") }) delay(2000)
+            }
+        }
     }
 
     private suspend fun runScan(manual: Boolean): Result {
@@ -292,7 +376,7 @@ class ToshoScanWorker(
 
         /** Alerts or the bot were switched: keep the checks running only while something needs them. */
         suspend fun refreshSchedule(context: Context, dataStore: DataStoreManager) {
-            if (dataStore.isRunningFlow.first() || dataStore.notificationsActive()) {
+            if (dataStore.scansNeeded()) {
                 WorkManager.getInstance(context).cancelUniqueWork(OLD_PERIODIC_NAME)
                 enqueueChain(context, dataStore, ExistingWorkPolicy.KEEP)
             } else {
@@ -302,7 +386,7 @@ class ToshoScanWorker(
 
         /** App opened: make sure a check is planned if the bot is on, without resetting it. */
         suspend fun ensureScheduled(context: Context, dataStore: DataStoreManager) {
-            if (!dataStore.isRunningFlow.first() && !dataStore.notificationsActive()) return
+            if (!dataStore.scansNeeded()) return
             WorkManager.getInstance(context).cancelUniqueWork(OLD_PERIODIC_NAME)
             enqueueChain(context, dataStore, ExistingWorkPolicy.KEEP)
         }
