@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RssFeed
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material3.DrawerValue
@@ -92,6 +93,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             ToshoScanWorker.ensureScheduled(applicationContext, DataStoreManager(applicationContext))
         }
+        AiringScheduler.ensureSync(applicationContext)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerForActivityResult(ActivityResultContracts.RequestPermission()) {}.launch(
@@ -130,6 +132,10 @@ class MainActivity : ComponentActivity() {
 
     // A tap on a "download finished" notification asks the player to open that file.
     private fun handleLaunchIntent(i: android.content.Intent?) {
+        i?.getStringExtra("open_page")?.let {
+            PageRequest.key = it
+            i.removeExtra("open_page")
+        }
         val path = i?.getStringExtra(Notices.EXTRA_PLAY_PATH) ?: return
         LaunchRequest.playPath = path
         i.removeExtra(Notices.EXTRA_PLAY_PATH)
@@ -165,6 +171,7 @@ class MainActivity : ComponentActivity() {
 private enum class Page(val key: String, val label: String, val icon: ImageVector) {
     BOT("bot", "Tosho Bot", Icons.Rounded.SmartToy),
     NEWS("news", "Anime News", Icons.Rounded.Newspaper),
+    AIRING("airing", "Airing Schedule", Icons.Rounded.CalendarMonth),
     FEED("feed", "Animetosho Feed", Icons.Rounded.RssFeed),
     DOWNLOADS("downloads", "Downloads", Icons.Rounded.Download),
     BOOKMARKS("bookmarks", "Bookmarks", Icons.Rounded.Bookmarks),
@@ -238,6 +245,15 @@ fun MainScreen(dataStore: DataStoreManager) {
         if (launchPath != null) {
             LaunchRequest.playPath = null
             play(launchPath)
+        }
+    }
+
+    // A home-screen shortcut or reminder notification asked for a page.
+    val requestedPage = PageRequest.key
+    LaunchedEffect(requestedPage) {
+        if (requestedPage != null) {
+            pageKey = requestedPage
+            PageRequest.key = null
         }
     }
 
@@ -373,6 +389,7 @@ fun MainScreen(dataStore: DataStoreManager) {
                         when (page) {
                             Page.BOT -> BotScreen(dataStore)
                             Page.NEWS -> NewsScreen()
+                            Page.AIRING -> AiringScreen()
                             Page.FEED -> FeedScreen(
                                 controller = feedController,
                                 onPlay = play
