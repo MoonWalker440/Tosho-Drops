@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="open_feed"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_feed"
+        android:shortcutLongLabel="@string/shortcut_feed_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.tosho.gofilebot"
+            android:targetClass="com.tosho.gofilebot.MainActivity">
+            <extra android:name="open_page" android:value="feed" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_downloads"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_downloads"
+        android:shortcutLongLabel="@string/shortcut_downloads_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.tosho.gofilebot"
+            android:targetClass="com.tosho.gofilebot.MainActivity">
+            <extra android:name="open_page" android:value="downloads" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_news"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_news"
+        android:shortcutLongLabel="@string/shortcut_news_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.tosho.gofilebot"
+            android:targetClass="com.tosho.gofilebot.MainActivity">
+            <extra android:name="open_page" android:value="news" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_airing"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_airing"
+        android:shortcutLongLabel="@string/shortcut_airing_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.tosho.gofilebot"
+            android:targetClass="com.tosho.gofilebot.MainActivity">
+            <extra android:name="open_page" android:value="airing" />
+        </intent>
+    </shortcut>
+</shortcuts>
