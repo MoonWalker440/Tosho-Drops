@@ -118,7 +118,7 @@ private object NewsImages {
 }
 
 @Composable
-private fun NetImage(url: String, modifier: Modifier, fit: ContentScale = ContentScale.Crop, maxWidth: Int = 1400) {
+internal fun NetImage(url: String, modifier: Modifier, fit: ContentScale = ContentScale.Crop, maxWidth: Int = 1400) {
     var bmp by remember(url) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(url) { bmp = NewsImages.load(url, maxWidth) }
     val b = bmp
