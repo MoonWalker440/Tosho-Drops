@@ -52,6 +52,34 @@ Built with Kotlin, Jetpack Compose, and Material 3.
   - AMOLED Black and Material 3 Dark themes.
   - Choose your preferred start screen.
 
+## 📸 Screenshot
+
+<details>
+ <summary>Expand</summary>
+
+<br>
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/MoonWalker440/Tosho-Drops/main/screenshot/IMG_20261219_160622_491.jpg" width="30%" />
+  <img src="https://raw.githubusercontent.com/MoonWalker440/Tosho-Drops/main/screenshot/IMG_20261219_160622_619.jpg" width="30%" />
+  <img src="https://raw.githubusercontent.com/MoonWalker440/Tosho-Drops/main/screenshot/IMG_20261219_160622_656.jpg" width="30%" />
+  <img src="https://raw.githubusercontent.com/MoonWalker440/Tosho-Drops/main/screenshot/IMG_20261219_160622_843.jpg" width="30%" />
+  <img src="https://raw.githubusercontent.com/MoonWalker440/Tosho-Drops/main/screenshot/IMG_20261219_160622_858.jpg" width="30%" />
+  <img src="https://raw.githubusercontent.com/MoonWalker440/Tosho-Drops/main/screenshot/IMG_20261219_160622_862.jpg" width="30%" />
+  <img src="https://raw.githubusercontent.com/MoonWalker440/Tosho-Drops/main/screenshot/IMG_20261219_160622_928.jpg" width="30%" />
+  <img src="https://raw.githubusercontent.com/MoonWalker440/Tosho-Drops/main/screenshot/IMG_20261219_160623_031.jpg" width="30%" />
+  <img src="https://raw.githubusercontent.com/MoonWalker440/Tosho-Drops/main/screenshot/IMG_20261219_160623_100.jpg" width="30%" />
+  <img src="https://raw.githubusercontent.com/MoonWalker440/Tosho-Drops/main/screenshot/IMG_20261219_160623_132.jpg" width="30%" />
+  <img src="https://raw.githubusercontent.com/MoonWalker440/Tosho-Drops/main/screenshot/IMG_20261219_160623_253.jpg" width="30%" />
+  <img src="https://raw.githubusercontent.com/MoonWalker440/Tosho-Drops/main/screenshot/IMG_20261219_160623_311.jpg" width="30%" />
+  <img src="https://raw.githubusercontent.com/MoonWalker440/Tosho-Drops/main/screenshot/IMG_20261219_160623_438.jpg" width="30%" />
+  <img src="https://raw.githubusercontent.com/MoonWalker440/Tosho-Drops/main/screenshot/IMG_20261219_160623_477.jpg" width="30%" />
+  <img src="https://raw.githubusercontent.com/MoonWalker440/Tosho-Drops/main/screenshot/IMG_20261219_160623_503.jpg" width="30%" />
+  <img src="https://raw.githubusercontent.com/MoonWalker440/Tosho-Drops/main/screenshot/IMG_20261219_160623_593.jpg" width="30%" />
+</p>
+
+</details>
+
 ---
 
 ## ⚠️ Notes
